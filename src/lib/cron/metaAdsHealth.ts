@@ -1,9 +1,10 @@
 import { getCurrentSession } from "@/lib/auth/session";
 import { isPlatformAdmin } from "@/lib/auth/isPlatformAdmin";
 import { supabaseAdmin } from "@/lib/db/supabaseAdmin";
-import { getLatestCronRunForJob } from "@/lib/db/cron_runs";
 import { getMembershipRole } from "@/lib/db/memberships";
 import { getOrgMetaAdAccountIds } from "@/lib/ad-accounts/getRmaAccountId";
+import { openAlerts } from "@/lib/alerts/store";
+import { cronFailKey } from "@/lib/alerts/types";
 import { clipError, isMetaTokenExpiry } from "@/lib/cron/reportCronResult";
 import { addIstCalendarDays, formatIST, todayISTDateString } from "@/lib/timezone";
 
@@ -38,44 +39,27 @@ export async function latestMetaAdsDate(accountIds: string[]): Promise<string | 
   return data?.date ? String(data.date) : null;
 }
 
-async function failingSinceForJob(job: string): Promise<string | null> {
-  if (!supabaseAdmin) return null;
-  const { data: lastOk, error: okErr } = await supabaseAdmin
-    .from("cron_runs")
-    .select("ran_at")
-    .eq("job", job)
-    .eq("status", "success")
-    .order("ran_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (okErr) throw okErr;
-  let query = supabaseAdmin
-    .from("cron_runs")
-    .select("ran_at")
-    .eq("job", job)
-    .eq("status", "error")
-    .order("ran_at", { ascending: true })
-    .limit(1);
-  if (lastOk?.ran_at) query = query.gt("ran_at", String(lastOk.ran_at));
-  const { data: firstFail, error: failErr } = await query.maybeSingle();
-  if (failErr) throw failErr;
-  return firstFail?.ran_at ? String(firstFail.ran_at) : null;
-}
-
 export async function getMetaAdsHealth(orgId: string): Promise<MetaAdsHealth> {
-  const [latest, accountIds] = await Promise.all([
-    getLatestCronRunForJob("meta-ads"),
+  const [open, accountIds] = await Promise.all([
+    openAlerts("cron_fail"),
     getOrgMetaAdAccountIds(orgId)
   ]);
-  const failing = latest?.status === "error";
-  const [lastDataDate, failingSince] = await Promise.all([
-    latestMetaAdsDate(accountIds),
-    failing ? failingSinceForJob("meta-ads") : Promise.resolve(null)
-  ]);
+  const meta =
+    open.find((row) => row.key === cronFailKey("meta-ads") || row.entity === "meta-ads") ??
+    null;
+  const failing = Boolean(meta);
+  const failingSince = failing
+    ? typeof meta?.payload.failingSince === "string"
+      ? meta.payload.failingSince
+      : meta?.first_sent_at ?? null
+    : null;
+  const lastError =
+    failing && typeof meta?.payload.lastError === "string" ? meta.payload.lastError : null;
+  const lastDataDate = await latestMetaAdsDate(accountIds);
   return {
     failing,
-    failingSince: failing ? failingSince ?? latest?.ran_at ?? null : null,
-    lastError: failing ? latest?.error ?? null : null,
+    failingSince,
+    lastError,
     stale: isMetaAdsDataStale(lastDataDate),
     lastDataDate
   };
@@ -99,7 +83,7 @@ export function metaAdsHealthBannerText(h: MetaAdsHealth): string | null {
       ? `Meta Ads sync has been failing since ${since}.`
       : "Meta Ads sync is failing.";
     if (isMetaTokenExpiry(h.lastError)) {
-      return `${start} Meta access token expired. Reconnect with a long-lived token.`;
+      return `${start} Meta access token expired / missing permission — reconnect`;
     }
     const err = clipError(h.lastError, 180);
     return err ? `${start} Last error: ${err}` : start;

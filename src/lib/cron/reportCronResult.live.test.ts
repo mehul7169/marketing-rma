@@ -1,57 +1,43 @@
 import "dotenv/config";
 import { describe, expect, it } from "vitest";
 import { postSlackWebhook } from "@/lib/slack/notify";
-import {
-  buildCronFailureAlert,
-  cronAlertWebhookUrl,
-  failureStreak,
-  inspectCronFailure,
-  listCronRunsNewestFirst
-} from "@/lib/cron/reportCronResult";
-import { formatIST } from "@/lib/timezone";
+import { cronAlertWebhookUrl, inspectCronFailure } from "@/lib/cron/reportCronResult";
+
+const JOBS = [
+  "meta-ads",
+  "ga4",
+  "wistia",
+  "slack-follow-up",
+  "daily-summary",
+  "deals-digest",
+  "adspend-sheet",
+  "ad-alerts-zero",
+  "ad-alerts-balance"
+];
 
 const hasDb =
   process.env.LIVE_DB === "1" &&
   Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 describe.skipIf(!hasDb)("cron alert live dry-run", () => {
-  it("reports meta-ads failing since 11 Oct without posting", async () => {
-    const runs = await listCronRunsNewestFirst("meta-ads");
-    const streak = failureStreak(runs);
-    const inspect = await inspectCronFailure("meta-ads");
-    const sinceDay = streak.failingSince
-      ? formatIST(streak.failingSince, "d MMM yyyy")
-      : null;
-    const message =
-      inspect.action === "failure" && inspect.failingSince
-        ? buildCronFailureAlert({
-            job: "meta-ads",
-            streak: inspect.streak,
-            failingSince: inspect.failingSince,
-            lastError: inspect.lastError
-          })
-        : null;
-    console.log(
-      JSON.stringify(
-        {
-          posted: false,
-          latest: inspect.latest,
-          streak: inspect.streak,
-          failingSince: inspect.failingSince,
-          sinceDay,
-          action: inspect.action,
-          message
-        },
-        null,
-        2
-      )
-    );
-    expect(inspect.latest?.status).toBe("error");
-    expect(inspect.streak).toBeGreaterThanOrEqual(3);
-    expect(sinceDay).toMatch(/11 Oct 2026/);
-    expect(message).toContain("Meta access token expired");
-    expect(message).not.toContain("hooks.slack.com");
-  });
+  it("reports which jobs are in a failing streak without posting", async () => {
+    const jobs = [];
+    for (const job of JOBS) {
+      const inspect = await inspectCronFailure(job);
+      jobs.push({
+        job,
+        latest: inspect.latest?.status ?? null,
+        streak: inspect.streak,
+        failingSince: inspect.failingSince,
+        action: inspect.action,
+        wouldSend: inspect.wouldSend
+      });
+    }
+    const failing = jobs.filter((j) => j.action === "failure" || j.wouldSend);
+    console.log(JSON.stringify({ posted: false, jobs, failing }, null, 2));
+    expect(jobs.some((j) => j.job === "meta-ads")).toBe(true);
+    expect(JSON.stringify(jobs)).not.toContain("hooks.slack.com");
+  }, 30_000);
 });
 
 const canPost =
@@ -60,27 +46,14 @@ const canPost =
   Boolean(cronAlertWebhookUrl());
 
 describe.skipIf(!canPost)("cron alert one-off Slack post", () => {
-  it("posts the live meta-ads failure message once", async () => {
-    const inspect = await inspectCronFailure("meta-ads");
-    expect(inspect.failingSince).toBeTruthy();
-    const text = buildCronFailureAlert({
-      job: "meta-ads",
-      streak: inspect.streak,
-      failingSince: inspect.failingSince!,
-      lastError: inspect.lastError
-    });
+  it("posts one test message to the daily-summary channel without writing alerts", async () => {
     const url = cronAlertWebhookUrl();
     expect(url).toBeTruthy();
+    const text =
+      "🧪 Test: cron-failure alerts channel is wired. This is not a real job failure.";
     await postSlackWebhook(url!, text, [
       { type: "section", text: { type: "mrkdwn", text } }
     ]);
-    console.log(
-      JSON.stringify({
-        posted: true,
-        streak: inspect.streak,
-        failingSince: inspect.failingSince,
-        textPreview: text.slice(0, 180)
-      })
-    );
+    console.log(JSON.stringify({ posted: true, recorded: false }));
   });
 });

@@ -25,7 +25,7 @@ describe("metaAdsHealthBannerText", () => {
 
   it("uses the token copy while the job is failing", () => {
     expect(metaAdsHealthBannerText(failing)).toBe(
-      "Meta Ads sync has been failing since 11 Oct. Meta access token expired. Reconnect with a long-lived token."
+      "Meta Ads sync has been failing since 11 Oct. Meta access token expired / missing permission — reconnect"
     );
   });
 

@@ -80,10 +80,17 @@ Create `.env.local` locally from `.env.example`. This file is never committed.
 
 ### Cron failure alerts
 - `logCronRun` calls `reportCronResult` after every `cron_runs` insert.
-- Hourly jobs alert after 3 consecutive errors; daily jobs (`daily-summary`, `deals-digest`, `adspend-sheet`) alert on the first failure. Slack goes to `SLACK_DAILY_SUMMARY_WEBHOOK_URL` (never hardcoded).
-- One alert when a job starts failing, then at most once per 24h while it stays down, then `✅ {job} recovered` on the next success. Debounce lives in `cron_alert_state` (migration `010_cron_alert_state.sql` — apply in the SQL editor).
-- Meta token expiry (`Error validating access token` / `Session has expired`) uses the copy "Meta access token expired. Reconnect with a long-lived token."
-- Admins (org admin or platform admin) see a banner on `/meta-ads` while `meta-ads` is failing or `meta_ads_daily` is more than 2 IST days stale. Home shows spend / cost-per-booked in the KPI strip, or a "Ad data stale since … — reconnect Meta" chip instead of frozen spend.
+- Hourly jobs alert after 3 consecutive errors; daily jobs (`daily-summary`, `deals-digest`, `adspend-sheet`, `ad-alerts-zero`) alert on the first failure. Slack goes to `SLACK_DAILY_SUMMARY_WEBHOOK_URL` (never hardcoded).
+- One alert when a job starts failing, then at most once per 24h while it stays down, then `✅ {job} recovered (was failing since …)` on the next success. Debounce lives in `public.alerts` (`shouldSend` / `recordSent` / `resolve` in `src/lib/alerts/store.ts`). Slack is posted first; a failed post is not recorded, so the next run retries.
+- Meta token expiry (`Error validating access token` / `Session has expired` / `(#200)`) uses "Meta access token expired / missing permission — reconnect".
+- Admins (org admin or platform admin) see a banner on `/meta-ads` while an open `cron_fail:meta-ads` row exists, or `meta_ads_daily` is more than 2 IST days stale.
+
+### Ad spend alerts (`/api/cron/ad-alerts-zero`, `/api/cron/ad-alerts-balance`)
+- Zero spend: `30 3 * * *` UTC (09:00 IST). Low balance: `30 3,6,9,12,15 * * *` UTC (09:00–21:00 IST). Quiet hours 22:00–08:00 IST send nothing.
+- Webhook is `SLACK_AD_ALERTS_WEBHOOK_URL` only (set in Vercel / `.env.local`). If unset, the run is `skipped: no webhook configured` — no fallback channel.
+- Accounts: Tracker names tab (B = id as text, C = short name) ∪ active `ad_accounts`, deduped by `act_<id>`.
+- Zero spend: yesterday ₹0 and spend on ≥2 of the previous 7 days. Low balance: prepaid with remaining balance, or a spend cap; warning < 1.5 days, urgent < 0.5 days. Meta account money fields are minor units (paise); insights spend is major units.
+- One Block Kit message per run. Dry run: `npx tsx scripts/ad-alerts.ts --rule=zero|balance [--date=YYYY-MM-DD] [--dry-run]`.
 
 ## Home dashboard (`/`)
 - URL filters: `range` (`today` / `7d` / `30d` default / `month` / `all`) and `traffic` (`all` default / `paid` / `organic`). IST-inclusive last day. Goal ring always uses the current calendar month, not the selected range.

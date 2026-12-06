@@ -1,18 +1,25 @@
 /**
  * After each cron_runs write: alert Slack when a job starts failing, at most
  * once per 24h while it stays down, then one recovery message.
- * Daily jobs (daily-summary, deals-digest, adspend-sheet) alert on the first failure;
- * everything else waits for 3 consecutive errors.
+ * Daily jobs (daily-summary, deals-digest, adspend-sheet, ad-alerts-zero) alert
+ * on the first failure; everything else waits for 3 consecutive errors.
+ * Debounce lives in public.alerts via shouldSend / recordSent / resolve.
  */
 
-import { supabaseAdmin } from "@/lib/db/supabaseAdmin";
 import type { CronRunLog } from "@/lib/db/cron_runs";
+import { cronFailKey, type AlertRow } from "@/lib/alerts/types";
+import { getAlert, recordSent, resolve, shouldSend } from "@/lib/alerts/store";
 import { postSlackWebhook } from "@/lib/slack/notify";
 import { formatIST } from "@/lib/timezone";
 
-export const DAILY_CRON_JOBS = new Set(["daily-summary", "deals-digest", "adspend-sheet"]);
+export const DAILY_CRON_JOBS = new Set([
+  "daily-summary",
+  "deals-digest",
+  "adspend-sheet",
+  "ad-alerts-zero"
+]);
 export const HOURLY_FAIL_STREAK = 3;
-export const ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const ALERT_COOLDOWN_HOURS = 24;
 const APP_BASE = "https://tracking.runmoreads.in";
 const ERROR_CLIP = 300;
 const RUNS_PAGE = 200;
@@ -22,12 +29,6 @@ export type CronRunSnapshot = {
   status: "success" | "error";
   error: string | null;
   ran_at: string;
-};
-
-export type CronAlertState = {
-  job: string;
-  failing_since: string;
-  last_alert_at: string;
 };
 
 export type CronAlertAction = "none" | "failure" | "recovery";
@@ -43,9 +44,10 @@ export type CronAlertDecision = {
 export type CronAlertDeps = {
   now: Date;
   listRuns: (job: string) => Promise<CronRunSnapshot[]>;
-  getState: (job: string) => Promise<CronAlertState | null>;
-  upsertState: (row: CronAlertState) => Promise<void>;
-  deleteState: (job: string) => Promise<void>;
+  shouldSend: (key: string, minIntervalHours: number) => Promise<boolean>;
+  getOpen: (key: string) => Promise<AlertRow | null>;
+  recordSent: typeof recordSent;
+  resolve: (key: string) => Promise<AlertRow[]>;
   post: (text: string) => Promise<void>;
 };
 
@@ -63,7 +65,8 @@ export function isMetaTokenExpiry(error: string | null | undefined): boolean {
   if (!error) return false;
   return (
     error.includes("Error validating access token") ||
-    error.includes("Session has expired")
+    error.includes("Session has expired") ||
+    error.includes("(#200)")
   );
 }
 
@@ -107,7 +110,7 @@ export function buildCronFailureAlert(opts: {
       ? `${opts.job} has failed since ${when} IST`
       : `${opts.job} has failed ${opts.streak} times in a row since ${when} IST`;
   const token = isMetaTokenExpiry(opts.lastError)
-    ? " Meta access token expired. Reconnect with a long-lived token."
+    ? " Meta access token expired / missing permission — reconnect"
     : opts.lastError
       ? ` Last error: ${clipError(opts.lastError)}`
       : "";
@@ -120,26 +123,30 @@ export function buildCronFailureAlert(opts: {
   return text;
 }
 
-export function buildCronRecoveryAlert(job: string): string {
-  return `✅ ${job} recovered`;
+export function buildCronRecoveryAlert(job: string, failingSince?: string | null): string {
+  if (!failingSince) return `✅ ${job} recovered`;
+  return `✅ ${job} recovered (was failing since ${formatIST(failingSince, "d MMM HH:mm")} IST)`;
 }
 
 export function decideCronAlert(opts: {
   job: string;
   result: Pick<CronRunLog, "status" | "error">;
   runsNewestFirst: CronRunSnapshot[];
-  state: CronAlertState | null;
-  now: Date;
+  openAlert: AlertRow | null;
 }): CronAlertDecision {
   if (opts.result.status === "success") {
-    if (!opts.state) {
+    if (!opts.openAlert || opts.openAlert.resolved_at) {
       return { action: "none", text: null, streak: 0, failingSince: null, lastError: null };
     }
+    const failingSince =
+      typeof opts.openAlert.payload.failingSince === "string"
+        ? opts.openAlert.payload.failingSince
+        : opts.openAlert.first_sent_at;
     return {
       action: "recovery",
-      text: buildCronRecoveryAlert(opts.job),
+      text: buildCronRecoveryAlert(opts.job, failingSince),
       streak: 0,
-      failingSince: opts.state.failing_since,
+      failingSince,
       lastError: null
     };
   }
@@ -156,19 +163,12 @@ export function decideCronAlert(opts: {
     };
   }
 
-  const failingSince = opts.state?.failing_since ?? streak.failingSince;
-  if (opts.state?.last_alert_at) {
-    const elapsed = opts.now.getTime() - Date.parse(opts.state.last_alert_at);
-    if (Number.isFinite(elapsed) && elapsed < ALERT_COOLDOWN_MS) {
-      return {
-        action: "none",
-        text: null,
-        streak: streak.count,
-        failingSince,
-        lastError: streak.lastError
-      };
-    }
-  }
+  const storedSince =
+    typeof opts.openAlert?.payload.failingSince === "string"
+      ? opts.openAlert.payload.failingSince
+      : null;
+  const failingSince = storedSince ?? streak.failingSince;
+  const lastError = streak.lastError ?? opts.result.error;
 
   return {
     action: "failure",
@@ -176,15 +176,16 @@ export function decideCronAlert(opts: {
       job: opts.job,
       streak: streak.count,
       failingSince,
-      lastError: streak.lastError ?? opts.result.error
+      lastError
     }),
     streak: streak.count,
     failingSince,
-    lastError: streak.lastError ?? opts.result.error
+    lastError
   };
 }
 
 export async function listCronRunsNewestFirst(job: string): Promise<CronRunSnapshot[]> {
+  const { supabaseAdmin } = await import("@/lib/db/supabaseAdmin");
   if (!supabaseAdmin) return [];
   const out: CronRunSnapshot[] = [];
   let offset = 0;
@@ -213,41 +214,6 @@ export async function listCronRunsNewestFirst(job: string): Promise<CronRunSnaps
   return out;
 }
 
-async function getAlertState(job: string): Promise<CronAlertState | null> {
-  if (!supabaseAdmin) return null;
-  const { data, error } = await supabaseAdmin
-    .from("cron_alert_state")
-    .select("job, failing_since, last_alert_at")
-    .eq("job", job)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
-  return {
-    job: String(data.job),
-    failing_since: String(data.failing_since),
-    last_alert_at: String(data.last_alert_at)
-  };
-}
-
-async function upsertAlertState(row: CronAlertState): Promise<void> {
-  if (!supabaseAdmin) return;
-  const { error } = await supabaseAdmin.from("cron_alert_state").upsert(
-    {
-      job: row.job,
-      failing_since: row.failing_since,
-      last_alert_at: row.last_alert_at
-    },
-    { onConflict: "job" }
-  );
-  if (error) throw error;
-}
-
-async function deleteAlertState(job: string): Promise<void> {
-  if (!supabaseAdmin) return;
-  const { error } = await supabaseAdmin.from("cron_alert_state").delete().eq("job", job);
-  if (error) throw error;
-}
-
 export function cronAlertWebhookUrl(): string | null {
   return process.env.SLACK_DAILY_SUMMARY_WEBHOOK_URL?.trim() || null;
 }
@@ -255,8 +221,7 @@ export function cronAlertWebhookUrl(): string | null {
 async function postCronAlert(text: string): Promise<void> {
   const url = cronAlertWebhookUrl();
   if (!url) {
-    console.error("cron alert skipped: SLACK_DAILY_SUMMARY_WEBHOOK_URL is not set");
-    return;
+    throw new Error("SLACK_DAILY_SUMMARY_WEBHOOK_URL is not set");
   }
   await postSlackWebhook(url, text, [
     { type: "section", text: { type: "mrkdwn", text } }
@@ -267,9 +232,14 @@ export function defaultCronAlertDeps(now: Date = new Date()): CronAlertDeps {
   return {
     now,
     listRuns: listCronRunsNewestFirst,
-    getState: getAlertState,
-    upsertState: upsertAlertState,
-    deleteState: deleteAlertState,
+    shouldSend: (key, hours) => shouldSend(key, { minIntervalHours: hours, now }),
+    getOpen: async (key) => {
+      const row = await getAlert(key);
+      if (!row || row.resolved_at) return null;
+      return row;
+    },
+    recordSent,
+    resolve,
     post: postCronAlert
   };
 }
@@ -278,8 +248,12 @@ export function defaultCronAlertDeps(now: Date = new Date()): CronAlertDeps {
 export async function inspectCronFailure(
   job: string,
   now: Date = new Date()
-): Promise<CronAlertDecision & { latest: CronRunSnapshot | null }> {
-  const runs = await listCronRunsNewestFirst(job);
+): Promise<CronAlertDecision & { latest: CronRunSnapshot | null; wouldSend: boolean }> {
+  const deps = defaultCronAlertDeps(now);
+  const [runs, open] = await Promise.all([
+    listCronRunsNewestFirst(job),
+    deps.getOpen(cronFailKey(job))
+  ]);
   const latest = runs[0] ?? null;
   const result: Pick<CronRunLog, "status" | "error"> = latest
     ? { status: latest.status, error: latest.error }
@@ -288,10 +262,13 @@ export async function inspectCronFailure(
     job,
     result,
     runsNewestFirst: runs,
-    state: null,
-    now
+    openAlert: open
   });
-  return { ...decision, latest };
+  const wouldSend =
+    decision.action === "failure"
+      ? await deps.shouldSend(cronFailKey(job), ALERT_COOLDOWN_HOURS)
+      : decision.action === "recovery";
+  return { ...decision, latest, wouldSend };
 }
 
 /**
@@ -304,27 +281,40 @@ export async function reportCronResult(
   deps: CronAlertDeps = defaultCronAlertDeps()
 ): Promise<CronAlertDecision> {
   try {
-    const [runs, state] = await Promise.all([
+    const key = cronFailKey(job);
+    const [runs, open] = await Promise.all([
       result.status === "error" ? deps.listRuns(job) : Promise.resolve([]),
-      deps.getState(job)
+      deps.getOpen(key)
     ]);
     const decision = decideCronAlert({
       job,
       result,
       runsNewestFirst: runs,
-      state,
-      now: deps.now
+      openAlert: open
     });
     if (decision.action === "none" || !decision.text) return decision;
+
+    if (decision.action === "failure") {
+      const okToSend = await deps.shouldSend(key, ALERT_COOLDOWN_HOURS);
+      if (!okToSend) {
+        return { ...decision, action: "none", text: null };
+      }
+    }
+
     await deps.post(decision.text);
-    const iso = deps.now.toISOString();
+
     if (decision.action === "recovery") {
-      await deps.deleteState(job);
+      await deps.resolve(key);
     } else if (decision.failingSince) {
-      await deps.upsertState({
-        job,
-        failing_since: decision.failingSince,
-        last_alert_at: iso
+      await deps.recordSent({
+        key,
+        kind: "cron_fail",
+        entity: job,
+        severity: "warning",
+        payload: {
+          failingSince: decision.failingSince,
+          lastError: clipError(decision.lastError)
+        }
       });
     }
     return decision;
