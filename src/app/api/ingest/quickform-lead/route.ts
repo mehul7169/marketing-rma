@@ -10,6 +10,7 @@ import {
 import type { LeadRow } from "@/lib/leads/types";
 import { findOrgIdBySlug } from "@/lib/orgs/getOrgIdBySlug";
 import { normalizePhoneInput } from "@/lib/leads/contactNormalize";
+import { scheduleQuickformNewLeadSlack } from "@/lib/slack/newLeadAlert";
 import { formatUnknownError } from "@/lib/utils/formatUnknownError";
 import { assertQuickformIngestSecret } from "@/lib/utils/ingestAuth";
 
@@ -225,10 +226,11 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date().toISOString();
-  const filledAt =
-    (createdTime && Number.isFinite(Date.parse(createdTime))
+  const sheetCreatedTime =
+    createdTime && Number.isFinite(Date.parse(createdTime))
       ? new Date(createdTime).toISOString()
-      : null) ?? now;
+      : null;
+  const filledAt = sheetCreatedTime ?? now;
 
   const sheet: LeadSheetUpsertFields = {
     name,
@@ -281,6 +283,12 @@ export async function POST(req: NextRequest) {
         ? await updateLead(created, statusPatch)
         : created;
       await logQuickformBooking(statusPatch, finalLead);
+      scheduleQuickformNewLeadSlack({
+        orgSlug,
+        created: action === "created",
+        submittedAt: sheetCreatedTime ?? finalLead.created_at,
+        lead: finalLead
+      });
 
       return NextResponse.json({
         ok: true,
@@ -302,6 +310,12 @@ export async function POST(req: NextRequest) {
         : null;
     const finalLead = statusPatch ? await updateLead(lead, statusPatch) : lead;
     await logQuickformBooking(statusPatch, finalLead);
+    scheduleQuickformNewLeadSlack({
+      orgSlug,
+      created: action === "created",
+      submittedAt: sheetCreatedTime ?? finalLead.created_at,
+      lead: finalLead
+    });
 
     return NextResponse.json({
       ok: true,

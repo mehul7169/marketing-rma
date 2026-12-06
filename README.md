@@ -101,6 +101,13 @@ The marketing site never talks to Supabase. It POSTs to this app with `Authoriza
 
 These routes are excluded from login middleware (same as cron).
 
+New-lead Slack (`notifySlackNewLead` → `SLACK_WEBHOOK_URL`) fires for RMA website inserts/updates until `slack_form_notified`. The same function and webhook are reused by Quickform ingest (below). Source in the message is a label: `Website` / `Quickform — Instagram` / `Quickform — Facebook`. Campaign/ad (`utm_campaign` / `utm_content`) and up to three qualification answers from the canonical custom_fields keys are included when present.
+
+## Quickform ingest (Google Sheet / Apps Script)
+`POST /api/ingest/quickform-lead` with `x-ingest-secret: $QUICKFORM_INGEST_SECRET`. Dedupes by org email, then phone. `lead_source` is `quickform_<platform>` (e.g. `quickform_ig`).
+- Slack new-lead: only when the upsert **creates** a row (never on email/phone updates or sheet edits), only `org_slug=rma` (other orgs such as experto-labs / shah-nishant do not post to RMA's channel), and only if sheet `created_time` (else `created_at`) is within the last 2 hours — so `backfillAllRows()` stays silent. Capped at 10 posts/minute, then one `+N more new leads` summary. Fire-and-forget after the DB write (3s timeout / `waitUntil`); Slack failures are logged and never returned to the sheet.
+- Live check (writes a fake RMA lead, posts Slack, deletes): `LIVE_DB=1 npx vitest run src/app/api/ingest/quickform-lead/route.live.test.ts`.
+
 ## Manual leads (Work Queue → Create Lead)
 Referrals and hand-entered leads are created from the Work Queue (blocked during org preview).
 - `lead_source` is one of `referral`, `manual`, `other` — never an ingest value, so they are not ad-attributed.

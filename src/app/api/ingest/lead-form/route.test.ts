@@ -17,6 +17,7 @@ vi.mock("@/lib/slack/messages", () => ({ notifySlackNewLead: vi.fn() }));
 vi.mock("@/lib/utils/ingestAuth", () => ({ assertWebsiteIngestSecret: () => undefined }));
 
 import { POST } from "@/app/api/ingest/lead-form/route";
+import { notifySlackNewLead } from "@/lib/slack/messages";
 
 function post(body: Record<string, unknown>) {
   return POST(
@@ -34,6 +35,7 @@ describe("POST /api/ingest/lead-form qualification", () => {
     updateLead
       .mockReset()
       .mockImplementation(async (lead: LeadRow, patch: Partial<LeadRow>) => ({ ...lead, ...patch }));
+    vi.mocked(notifySlackNewLead).mockReset().mockResolvedValue(undefined);
   });
 
   it("new lead: stores the form verdict in form_qualified only", async () => {
@@ -61,6 +63,12 @@ describe("POST /api/ingest/lead-form qualification", () => {
     expect(patch.form_qualified).toBe(true);
     expect(patch).not.toHaveProperty("qualified");
     expect(patch).not.toHaveProperty("qualified_by");
+  });
+
+  it("new lead still posts Slack via notifySlackNewLead (same webhook path)", async () => {
+    getLeadByEmail.mockResolvedValue(null);
+    await post({ email: "slack@x.com", name: "Site Lead" });
+    expect(vi.mocked(notifySlackNewLead)).toHaveBeenCalledTimes(1);
   });
 
   it("existing lead: a resubmission without a verdict keeps the old form answer", async () => {
