@@ -3,6 +3,15 @@ import type { FollowUpState, KpiKey } from "@/lib/leads/lifecycleDefinitions";
 
 export type BookingSource = "cal_com" | "manual";
 
+/** booking_history.source: channel (cal_com) or the write path (ui / mcp / webhook / …). */
+export type BookingHistorySource =
+  | BookingSource
+  | "ui"
+  | "mcp"
+  | "webhook"
+  | "cron"
+  | "script";
+
 export const CANCEL_BOOKING_REASONS = [
   "not_qualified",
   "unreachable",
@@ -30,7 +39,7 @@ export type BookingHistoryEntry = {
   changed_at: string;
   previous_scheduled_for: string | null;
   new_scheduled_for: string | null;
-  source: BookingSource;
+  source: BookingHistorySource;
   changed_by: string;
   cancelled_at?: string;
   reason?: string;

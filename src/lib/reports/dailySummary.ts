@@ -1,4 +1,5 @@
 import { formatCurrency, formatInteger } from "@/lib/format";
+import type { ShowRateStat } from "@/lib/leads/lifecycleDefinitions";
 import type {
   SetterActivityCounts,
   SetterActivityReport
@@ -20,6 +21,8 @@ export type DailySummaryData = {
   callsBooked: number;
   /** Leads whose call_showed_at is today (call_showed = true). */
   showups: number;
+  /** Showed ÷ (showed + no-show) for calls scheduled today. */
+  showRate: ShowRateStat;
   /** Latest meta-ads cron run — spend is only as fresh as this. */
   metaLastRun: { ranAt: string; ok: boolean } | null;
 };
@@ -73,7 +76,14 @@ export function buildDailySummaryMessage(d: DailySummaryData): {
     `💸 Ad spend: *${formatCurrency(d.adSpend)}*`,
     `🧲 Leads received: *${formatInteger(d.leadsReceived)}*`,
     `📅 Calls booked: *${formatInteger(d.callsBooked)}*`,
-    `🤝 Showups: *${formatInteger(d.showups)}*`
+    `🤝 Showups: *${formatInteger(d.showups)}*`,
+    `📈 Show rate: *${
+      d.showRate.rate == null ? "—" : `${Math.round(d.showRate.rate * 100)}%`
+    }* (${formatInteger(d.showRate.showed)} showed · ${formatInteger(d.showRate.noShow)} no-show${
+      d.showRate.unmarkedPast > 0
+        ? ` · ${formatInteger(d.showRate.unmarkedPast)} unmarked past`
+        : ""
+    })`
   ].join("\n");
 
   const notes: string[] = [];

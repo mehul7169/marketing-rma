@@ -248,3 +248,53 @@ export function trafficType(lead: TrafficLead): TrafficType {
   if ((lead.utm_campaign ?? "").trim()) return "paid";
   return "organic";
 }
+
+// ---------------------------------------------------------------------------
+// Show rate (Home, Insights, Slack, MCP) — not the Showups KPI
+// ---------------------------------------------------------------------------
+
+export type ShowRateLead = Pick<LeadRow, "call_booked_at" | "call_scheduled_for" | "call_showed">;
+
+export type ShowRateStat = {
+  showed: number;
+  noShow: number;
+  /** Booked, scheduled in the past, call_showed still null. */
+  unmarkedPast: number;
+  marked: number;
+  /** showed ÷ (showed + no-show), 0–1, or null when nobody is marked. */
+  rate: number | null;
+};
+
+/**
+ * Show rate = calls that showed ÷ (showed + no-show), for calls whose
+ * call_scheduled_for falls in the IST window. Bookings and showups KPIs
+ * stay milestone-based (call_booked_at / call_showed_at); this is the
+ * attendance rate of scheduled calls.
+ */
+export function showRateForScheduledCalls(
+  leads: readonly ShowRateLead[],
+  fromISO: string,
+  toISO: string,
+  now: Date | string = new Date()
+): ShowRateStat {
+  const nowMs = typeof now === "string" ? Date.parse(now) : now.getTime();
+  let showed = 0;
+  let noShow = 0;
+  let unmarkedPast = 0;
+  for (const lead of leads) {
+    if (!lead.call_booked_at || !lead.call_scheduled_for) continue;
+    const day = toISTDateString(lead.call_scheduled_for);
+    if (day < fromISO || day > toISO) continue;
+    if (lead.call_showed === true) showed += 1;
+    else if (lead.call_showed === false) noShow += 1;
+    else if (Date.parse(lead.call_scheduled_for) < nowMs) unmarkedPast += 1;
+  }
+  const marked = showed + noShow;
+  return {
+    showed,
+    noShow,
+    unmarkedPast,
+    marked,
+    rate: marked <= 0 ? null : showed / marked
+  };
+}

@@ -64,6 +64,7 @@ export default async function DealsPage({
     openCount,
     wonCount,
     lostCount,
+    deadNoOutcomeCount,
     allCount,
     rows,
     openForMetrics,
@@ -72,15 +73,22 @@ export default async function DealsPage({
     org,
     memberships
   ] = await Promise.all([
-    countLeads({ orgId, showedOnly: true, dealStatus: "open" }),
+    countLeads({ orgId, showedOnly: true, dealStatus: "open", dead: "hide" }),
     countLeads({ orgId, showedOnly: true, dealStatus: "won" }),
     countLeads({ orgId, showedOnly: true, dealStatus: "lost" }),
+    countLeads({
+      orgId,
+      showedOnly: true,
+      dealStatus: "open",
+      dead: "only"
+    }),
     countLeads({ orgId, showedOnly: true }),
     listLeads(listFilters),
     listLeads({
       orgId,
       showedOnly: true,
       dealStatus: "open",
+      dead: "hide",
       ownerId: metricOwner
     }),
     listLeads({
@@ -96,6 +104,7 @@ export default async function DealsPage({
       orgId,
       showedOnly: true,
       dealStatus: "open",
+      dead: "hide",
       dealMetric: "needs_next_step"
     }),
     getOrganizationById(orgId),
@@ -153,6 +162,7 @@ export default async function DealsPage({
     open: openCount,
     won: wonCount,
     lost: lostCount,
+    dead_no_outcome: deadNoOutcomeCount,
     all: allCount
   };
 

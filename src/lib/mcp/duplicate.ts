@@ -23,14 +23,21 @@ function stable(value: unknown): string {
     .join(",")}}`;
 }
 
-export function getDuplicate<T>(key: string, now = Date.now()): T | null {
+export function getDuplicateHit<T>(
+  key: string,
+  now = Date.now()
+): { result: T; originalAt: number } | null {
   const hit = recent.get(key);
   if (!hit) return null;
   if (now - hit.at > WINDOW_MS) {
     recent.delete(key);
     return null;
   }
-  return hit.result as T;
+  return { result: hit.result as T, originalAt: hit.at };
+}
+
+export function getDuplicate<T>(key: string, now = Date.now()): T | null {
+  return getDuplicateHit<T>(key, now)?.result ?? null;
 }
 
 export function rememberDuplicate(key: string, result: unknown, now = Date.now()): void {

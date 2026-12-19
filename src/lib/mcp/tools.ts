@@ -3,7 +3,7 @@ import { z } from "zod";
 import { listLeadActivities } from "@/lib/db/lead_activities";
 import { listRemindersForLead } from "@/lib/db/lead_reminders";
 import { listHomeLeads } from "@/lib/db/homeDashboard";
-import { listLeads } from "@/lib/db/leads";
+import { countLeads, listLeads } from "@/lib/db/leads";
 import { listMembershipsForOrg } from "@/lib/db/memberships";
 import { getOrganizationById } from "@/lib/db/organizations";
 import { getSetterActivityReport } from "@/lib/db/setterActivity";
@@ -17,25 +17,32 @@ import {
   DEAL_FOLLOW_UP_OUTCOMES,
   DEAL_STAGES,
   LOST_REASONS,
-  isDealStage,
-  type DealStage
+  LOST_REASON_REQUIRED_DETAIL,
+  isLostReason,
+  parseDealStageInput,
+  type DealStage,
+  type LostReason
 } from "@/lib/deals/dealLifecycle";
 import { listFiltersForDeals } from "@/lib/deals/dealListParams";
 import { formatInr } from "@/lib/format";
 import { countKpis, wonRevenue } from "@/lib/home/metrics";
 import { rangeToFromTo, type HomeRangeId } from "@/lib/home/range";
-import { CALL_RECORDING_TYPES } from "@/lib/leads/attachCallRecording";
+import { CALL_RECORDING_TYPES, fathomLinkTypeFromText } from "@/lib/leads/attachCallRecording";
+import { showRateForScheduledCalls } from "@/lib/leads/lifecycleDefinitions";
 import { LOG_CALL_OUTCOMES } from "@/lib/leads/lifecycle";
 import { DEAD_REASON_CODES, CANCEL_BOOKING_REASONS } from "@/lib/leads/types";
 import { listFiltersForView } from "@/lib/leads/workQueueParams";
 import { getMcpAuth, requireMcpAuth } from "@/lib/mcp/context";
 import { parseToolDateTime, toIstIso } from "@/lib/mcp/iso";
+import { parseListPage, pageMeta, paginateInMemory } from "@/lib/mcp/paginate";
 import {
   compactLead,
   dealDashboardUrl,
   leadDashboardUrl,
   mcpError,
-  mcpResult
+  mcpResult,
+  mcpWriteResult,
+  serializeBookingHistory
 } from "@/lib/mcp/response";
 import { runPostCallUpdate } from "@/lib/mcp/postCallUpdate";
 import {
@@ -131,10 +138,9 @@ function mapCancelReason(raw: string): (typeof CANCEL_BOOKING_REASONS)[number] {
 
 function mapDealStage(raw: string | undefined | null): DealStage | null | undefined {
   if (raw === undefined) return undefined;
-  if (raw === null || raw === "showed_up") return null;
-  if (raw === "proposal_sent") return "contract_shared";
-  if (isDealStage(raw)) return raw;
-  throw new McpToolError("Pick a valid deal stage.");
+  const parsed = parseDealStageInput(raw);
+  if (parsed === undefined) throw new McpToolError("Pick a valid deal stage.");
+  return parsed;
 }
 
 async function ownerIdFrom(orgId: string, owner: string): Promise<string> {
@@ -198,7 +204,7 @@ export function registerMcpTools(server: McpServer): void {
     {
       title: "Get lead",
       description:
-        "Full context for one lead: contact, UTMs, form answers, stage, qualification, booking, follow-up, deal, Fathom links, and the activity timeline (newest first).",
+        "Full context for one lead: contact, UTMs, form answers, stage, qualification, booking, next_follow_up_at (from next_action_at), reminders (legacy lead_reminders), deal, Fathom links, and the activity timeline (newest first).",
       inputSchema: z.object({ lead_id: leadId, org_slug: orgSlug }),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
@@ -223,8 +229,9 @@ export function registerMcpTools(server: McpServer): void {
             },
             form_answers: lead.custom_fields,
             notes: lead.notes,
-            booking_history: lead.booking_history,
-            follow_ups: reminders.map((r) => ({
+            booking_history: serializeBookingHistory(lead.booking_history),
+            next_follow_up_at: toIstIso(lead.next_action_at),
+            reminders: reminders.map((r) => ({
               id: r.id,
               text: r.text,
               due_at: toIstIso(r.due_at),
@@ -236,7 +243,8 @@ export function registerMcpTools(server: McpServer): void {
                 at: toIstIso(a.created_at),
                 url: a.note,
                 call_type: a.outcome,
-                source: a.source
+                source: a.source,
+                link_type: fathomLinkTypeFromText(a.note)
               })),
             activity: activities.map((a) => ({
               type: a.type,
@@ -268,16 +276,18 @@ export function registerMcpTools(server: McpServer): void {
           "meetings_tomorrow",
           "all"
         ]),
-        limit: z.number().int().min(1).max(50).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+        cursor: z.string().optional().describe("Opaque offset from the previous next_cursor"),
         org_slug: orgSlug
       }),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
-    wrap("list_work_queue", async ({ view, limit, org_slug }) => {
+    wrap("list_work_queue", async ({ view, limit, cursor, org_slug }) => {
       const org = await mcpReadOrg(org_slug);
-      const cap = limit ?? 25;
+      const { limit: size, offset } = parseListPage(limit, cursor);
       const today = todayISTDateString();
       const tomorrow = addIstCalendarDays(today, 1);
+      const postFilter = view === "meetings_today" || view === "meetings_tomorrow";
       let filters = listFiltersForView({
         orgId: org.orgId,
         tabId:
@@ -294,16 +304,29 @@ export function registerMcpTools(server: McpServer): void {
       if (view === "needs_qualification") {
         filters = { ...filters, needsQualification: true };
       }
-      filters = { ...filters, limit: view.startsWith("meetings") ? 100 : cap };
-      let rows = await listLeads(filters);
-      if (view === "meetings_today" || view === "meetings_tomorrow") {
+      if (postFilter) {
+        let rows = await listLeads({ ...filters, limit: 500 });
         const day = view === "meetings_today" ? today : tomorrow;
-        rows = rows.filter((l) => l.call_scheduled_for && toISTDateString(l.call_scheduled_for) === day);
+        rows = rows.filter(
+          (l) => l.call_scheduled_for && toISTDateString(l.call_scheduled_for) === day
+        );
+        const page = paginateInMemory(rows, size, cursor);
+        return mcpResult(
+          {
+            leads: page.items.map(compactLead),
+            total: page.total,
+            next_cursor: page.next_cursor
+          },
+          `${page.total} in ${view.replace(/_/g, " ")}`
+        );
       }
-      rows = rows.slice(0, cap);
+      const [rows, total] = await Promise.all([
+        listLeads({ ...filters, limit: size, offset }),
+        countLeads(filters)
+      ]);
       return mcpResult(
-        { leads: rows.map(compactLead) },
-        `${rows.length} in ${view.replace(/_/g, " ")}`
+        { leads: rows.map(compactLead), ...pageMeta(total, offset, rows.length) },
+        `${total} in ${view.replace(/_/g, " ")}`
       );
     })
   );
@@ -317,11 +340,13 @@ export function registerMcpTools(server: McpServer): void {
       inputSchema: z.object({
         from: z.string().optional().describe("IST calendar day YYYY-MM-DD"),
         to: z.string().optional().describe("IST calendar day YYYY-MM-DD"),
+        limit: z.number().int().min(1).max(100).optional(),
+        cursor: z.string().optional(),
         org_slug: orgSlug
       }),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
-    wrap("list_upcoming_calls", async ({ from, to, org_slug }) => {
+    wrap("list_upcoming_calls", async ({ from, to, limit, cursor, org_slug }) => {
       const org = await mcpReadOrg(org_slug);
       const today = todayISTDateString();
       const fromDay = from || today;
@@ -334,7 +359,7 @@ export function registerMcpTools(server: McpServer): void {
         showFormUnqualified: true,
         sort: "newest"
       });
-      const rows = (await listLeads({ ...filters, limit: 200 })).filter((l) => {
+      const rows = (await listLeads({ ...filters, limit: 500 })).filter((l) => {
         if (!l.call_scheduled_for) return false;
         const day = toISTDateString(l.call_scheduled_for);
         return day >= fromDay && day <= toDay;
@@ -343,15 +368,14 @@ export function registerMcpTools(server: McpServer): void {
         (a, b) =>
           Date.parse(a.call_scheduled_for ?? "") - Date.parse(b.call_scheduled_for ?? "")
       );
+      const page = paginateInMemory(rows, limit, cursor);
       return mcpResult(
         {
-          calls: rows.map((l) => ({
-            ...compactLead(l),
-            form_answers: l.custom_fields,
-            scheduled_for: toIstIso(l.call_scheduled_for)
-          }))
+          calls: page.items.map(compactLead),
+          total: page.total,
+          next_cursor: page.next_cursor
         },
-        `${rows.length} booked call${rows.length === 1 ? "" : "s"} ${fromDay}–${toDay}`
+        `${page.total} booked call${page.total === 1 ? "" : "s"} ${fromDay}–${toDay}`
       );
     })
   );
@@ -361,18 +385,20 @@ export function registerMcpTools(server: McpServer): void {
     {
       title: "Deal pipeline",
       description:
-        "The Deals tab. status: open / won / lost. group: overdue / today / tomorrow / this_week / later / needs_next_step. owner: me / anyone / a member email. Same grouping as the dashboard.",
+        "The Deals tab (summaries). Open lists exclude dead showed leads. status: open / won / lost. group: overdue / today / tomorrow / this_week / later / needs_next_step. owner: me / anyone / a member email. Paginated: limit (default 25, max 100) and cursor. Full detail via get_deal.",
       inputSchema: z.object({
         status: z.enum(["open", "won", "lost"]).optional(),
         group: z
           .enum(["overdue", "today", "tomorrow", "this_week", "later", "needs_next_step"])
           .optional(),
         owner: z.string().optional().describe("me, anyone, or a member email"),
+        limit: z.number().int().min(1).max(100).optional(),
+        cursor: z.string().optional(),
         org_slug: orgSlug
       }),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
-    wrap("list_deals", async ({ status, group, owner, org_slug }) => {
+    wrap("list_deals", async ({ status, group, owner, limit, cursor, org_slug }) => {
       const ctx = requireMcpAuth();
       const org = await mcpReadOrg(org_slug);
       const tab = status ?? "open";
@@ -399,13 +425,24 @@ export function registerMcpTools(server: McpServer): void {
           customFilter: null
         }
       });
-      let rows = await listLeads({ ...filters, limit: 100 });
-      if (group === "tomorrow" || group === "this_week" || group === "later") {
+      const postFilter = group === "tomorrow" || group === "this_week" || group === "later";
+      if (postFilter) {
+        let rows = await listLeads(filters);
         rows = rows.filter((l) => classifyOpenDeal(l) === (group as DealOpenGroupId));
+        const page = paginateInMemory(rows, limit, cursor);
+        return mcpResult(
+          { deals: page.items.map(compactLead), total: page.total, next_cursor: page.next_cursor },
+          `${page.total} ${tab} deals · ${group.replace(/_/g, " ")}`
+        );
       }
+      const { limit: size, offset } = parseListPage(limit, cursor);
+      const [rows, total] = await Promise.all([
+        listLeads({ ...filters, limit: size, offset }),
+        countLeads(filters)
+      ]);
       return mcpResult(
-        { deals: rows.map(compactLead) },
-        `${rows.length} ${tab} deals${group ? ` · ${group.replace(/_/g, " ")}` : ""}`
+        { deals: rows.map(compactLead), ...pageMeta(total, offset, rows.length) },
+        `${total} ${tab} deals${group ? ` · ${group.replace(/_/g, " ")}` : ""}`
       );
     })
   );
@@ -449,7 +486,8 @@ export function registerMcpTools(server: McpServer): void {
               .map((a) => ({
                 at: toIstIso(a.created_at),
                 note: a.note,
-                call_type: a.outcome
+                call_type: a.outcome,
+                link_type: fathomLinkTypeFromText(a.note)
               })),
             dashboard_url: dealDashboardUrl(lead.id)
           }
@@ -508,6 +546,7 @@ export function registerMcpTools(server: McpServer): void {
         )
       ]);
       const counts = countKpis(homeLeads, fromISO, toISO);
+      const show = showRateForScheduledCalls(homeLeads, fromISO, toISO);
       const won = wonRevenue(homeLeads, fromISO, toISO);
       const metrics = computeDealMetrics(openDeals, []);
       const monthStart = `${today.slice(0, 7)}-01`;
@@ -523,8 +562,14 @@ export function registerMcpTools(server: McpServer): void {
             contacted_of_leads: pct(counts.contacted, counts.leads),
             qualified_of_contacted: pct(counts.qualified, counts.contacted),
             booked_of_leads: pct(counts.calls_booked, counts.leads),
-            show_of_booked: pct(counts.showups, counts.calls_booked),
+            show_of_booked: pct(show.showed, show.marked),
             won_of_qualified_showups: pct(counts.deals_closed, counts.qualified_showups)
+          },
+          show_rate: {
+            showed: show.showed,
+            no_show: show.noShow,
+            unmarked_past_calls: show.unmarkedPast,
+            rate: pct(show.showed, show.marked)
           },
           goal:
             target == null
@@ -587,7 +632,7 @@ export function registerMcpTools(server: McpServer): void {
     {
       title: "Log call attempt",
       description:
-        "Log a setter dial. outcome: no_answer (3rd no-answer marks dead), follow_up_needed (requires follow_up_at), qualified (qualify + book — pass scheduled_for), not_qualified. Same cadence as the Work Queue.",
+        "Log a setter dial. outcome: no_answer automatically schedules the next touchpoint per the cadence (and the 3rd no-answer marks the lead dead); follow_up_needed (requires follow_up_at); qualified (qualify + book — pass scheduled_for); not_qualified. Response includes next_follow_up_at.",
       inputSchema: z.object({
         lead_id: leadId,
         outcome: z.enum(LOG_CALL_OUTCOMES),
@@ -614,11 +659,10 @@ export function registerMcpTools(server: McpServer): void {
         },
         org_slug
       );
-      return mcpResult(
-        { state: res.state, duplicate: res.duplicate },
-        res.duplicate
-          ? `Already logged for ${res.state.name || lead_id} (duplicate within 60s).`
-          : `Logged ${outcome} for ${res.state.name || lead_id}.`
+      return mcpWriteResult(
+        res,
+        { next_follow_up_at: res.state.next_follow_up_at },
+        `Logged ${outcome} for ${res.state.name || lead_id}.`
       );
     })
   );
@@ -633,7 +677,7 @@ export function registerMcpTools(server: McpServer): void {
     },
     wrap("qualify_lead", async ({ lead_id, note: n, org_slug }) => {
       const res = await mcpLifecycleWrite("qualify_lead", lead_id, "qualify", { note: n }, org_slug);
-      return mcpResult({ state: res.state }, `Qualified ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Qualified ${res.state.name || lead_id}.`);
     })
   );
 
@@ -658,7 +702,7 @@ export function registerMcpTools(server: McpServer): void {
         { note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Disqualified ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Disqualified ${res.state.name || lead_id}.`);
     })
   );
 
@@ -684,7 +728,7 @@ export function registerMcpTools(server: McpServer): void {
         { scheduledFor: parseToolDateTime(scheduled_for), note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Booked ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Booked ${res.state.name || lead_id}.`);
     })
   );
 
@@ -709,7 +753,7 @@ export function registerMcpTools(server: McpServer): void {
         { scheduledFor: parseToolDateTime(scheduled_for), note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Rescheduled ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Rescheduled ${res.state.name || lead_id}.`);
     })
   );
 
@@ -748,7 +792,7 @@ export function registerMcpTools(server: McpServer): void {
         },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Cancelled booking for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Cancelled booking for ${res.state.name || lead_id}.`);
     })
   );
 
@@ -773,7 +817,7 @@ export function registerMcpTools(server: McpServer): void {
         { followUpAt: parseToolDateTime(at), note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Follow-up set for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Follow-up set for ${res.state.name || lead_id}.`);
     })
   );
 
@@ -791,7 +835,7 @@ export function registerMcpTools(server: McpServer): void {
     },
     wrap("add_note", async ({ lead_id, note: n, org_slug }) => {
       const res = await mcpNoteWrite("add_note", lead_id, n, org_slug);
-      return mcpResult({ state: res.state }, `Noted on ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Noted on ${res.state.name || lead_id}.`);
     })
   );
 
@@ -805,7 +849,7 @@ export function registerMcpTools(server: McpServer): void {
     },
     wrap("revive_lead", async ({ lead_id, note: n, org_slug }) => {
       const res = await mcpLifecycleWrite("revive_lead", lead_id, "revive", { note: n }, org_slug);
-      return mcpResult({ state: res.state }, `Revived ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Revived ${res.state.name || lead_id}.`);
     })
   );
 
@@ -830,7 +874,7 @@ export function registerMcpTools(server: McpServer): void {
         { deadReason: reason, note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Marked ${res.state.name || lead_id} dead.`);
+      return mcpWriteResult(res, {}, `Marked ${res.state.name || lead_id} dead.`);
     })
   );
 
@@ -851,7 +895,7 @@ export function registerMcpTools(server: McpServer): void {
         { note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Showed: ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Showed: ${res.state.name || lead_id}.`);
     })
   );
 
@@ -871,7 +915,7 @@ export function registerMcpTools(server: McpServer): void {
         { note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `No-show: ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `No-show: ${res.state.name || lead_id}.`);
     })
   );
 
@@ -901,7 +945,11 @@ export function registerMcpTools(server: McpServer): void {
     },
     wrap("post_call_update", async (args) => {
       const res = await runPostCallUpdate(args);
-      return mcpResult({ state: res.state, succeeded: res.succeeded }, res.summary);
+      return mcpWriteResult(
+        res,
+        { succeeded: res.succeeded, showed: res.showed },
+        res.summary
+      );
     })
   );
 
@@ -940,7 +988,7 @@ export function registerMcpTools(server: McpServer): void {
         },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Follow-up logged for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Follow-up logged for ${res.state.name || lead_id}.`);
     })
   );
 
@@ -970,7 +1018,7 @@ export function registerMcpTools(server: McpServer): void {
         },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Next step set for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Next step set for ${res.state.name || lead_id}.`);
     })
   );
 
@@ -995,7 +1043,7 @@ export function registerMcpTools(server: McpServer): void {
         { stage: mapDealStage(stage) ?? null },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Stage updated for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Stage updated for ${res.state.name || lead_id}.`);
     })
   );
 
@@ -1021,7 +1069,7 @@ export function registerMcpTools(server: McpServer): void {
         { ownerId },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Owner set on ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Owner set on ${res.state.name || lead_id}.`);
     })
   );
 
@@ -1045,7 +1093,7 @@ export function registerMcpTools(server: McpServer): void {
         { value: value_inr },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Value ${formatInr(value_inr)} on ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Value ${formatInr(value_inr)} on ${res.state.name || lead_id}.`);
     })
   );
 
@@ -1070,7 +1118,7 @@ export function registerMcpTools(server: McpServer): void {
         { value: value_inr, closedAt: closed_on ? parseToolDateTime(closed_on) : undefined },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Won ${res.state.name || lead_id} · ${formatInr(value_inr)}.`);
+      return mcpWriteResult(res, {}, `Won ${res.state.name || lead_id} · ${formatInr(value_inr)}.`);
     })
   );
 
@@ -1082,21 +1130,22 @@ export function registerMcpTools(server: McpServer): void {
         "Close the deal as lost. reason: price / timing / not_a_fit / ghosted / chose_someone_else / other.",
       inputSchema: z.object({
         lead_id: leadId,
-        reason: z.enum(LOST_REASONS),
+        reason: z.string().optional().describe(LOST_REASON_REQUIRED_DETAIL),
         note,
         org_slug: orgSlug
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true }
     },
     wrap("mark_deal_lost", async ({ lead_id, reason, note: n, org_slug }) => {
+      if (!isLostReason(reason)) throw new McpToolError(LOST_REASON_REQUIRED_DETAIL);
       const res = await mcpDealWrite(
         "mark_deal_lost",
         lead_id,
         "mark_lost",
-        { lostReason: reason, note: n },
+        { lostReason: reason as LostReason, note: n },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Lost ${res.state.name || lead_id} (${reason}).`);
+      return mcpWriteResult(res, {}, `Lost ${res.state.name || lead_id} (${reason}).`);
     })
   );
 
@@ -1122,7 +1171,7 @@ export function registerMcpTools(server: McpServer): void {
         { note: n, next_step, next_action_at: parseToolDateTime(next_step_at), confirmPast: true },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Reopened ${res.state.name || lead_id}.`);
+      return mcpWriteResult(res, {}, `Reopened ${res.state.name || lead_id}.`);
     })
   );
 
@@ -1131,7 +1180,7 @@ export function registerMcpTools(server: McpServer): void {
     {
       title: "Attach Fathom recording",
       description:
-        "Save a Fathom share link on the lead (latest URL) and keep the full per-call history as activity rows. call_type: discovery / follow_up / closing / other.",
+        "Save a Fathom recording URL on the lead (latest URL) and keep the full per-call history as activity rows. Accepts https://fathom.video/share/<token> (public) and https://fathom.video/calls/<id> (team-only; needs a Fathom login). www. variants work. call_type: discovery / follow_up / closing / other. Response includes link_type: share | team.",
       inputSchema: z.object({
         lead_id: leadId,
         fathom_url: z.string().url(),
@@ -1148,7 +1197,11 @@ export function registerMcpTools(server: McpServer): void {
         { fathomUrl: fathom_url, callType: call_type, summary },
         org_slug
       );
-      return mcpResult({ state: res.state }, `Recording attached for ${res.state.name || lead_id}.`);
+      return mcpWriteResult(
+        res,
+        { link_type: fathomLinkTypeFromText(fathom_url) },
+        `Recording attached for ${res.state.name || lead_id}.`
+      );
     })
   );
 }

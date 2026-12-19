@@ -106,11 +106,15 @@ export default function DealsView({
   return (
     <>
       <FilterPendingSurface className="flex min-h-0 flex-1 flex-col">
-        {tabId === "open" ? (
-          <FadeIn id="deals-open-table" className="flex min-h-0 flex-1 flex-col">
+        {tabId === "open" || tabId === "dead_no_outcome" ? (
+          <FadeIn id={`deals-${tabId}-table`} className="flex min-h-0 flex-1 flex-col">
           <ScrollableDataTable>
-            {groups.length === 0 ? (
-              <p className="px-3 py-8 text-sm text-muted">No open deals.</p>
+            {(tabId === "open" ? groups.length === 0 : localRows.length === 0) ? (
+              <p className="px-3 py-8 text-sm text-muted">
+                {tabId === "dead_no_outcome"
+                  ? "No dead deals without an outcome."
+                  : "No open deals."}
+              </p>
             ) : (
               <table className="scrollable-data-table w-full min-w-[64rem] text-left text-sm">
                 <thead>
@@ -126,40 +130,64 @@ export default function DealsView({
                     </th>
                   </tr>
                 </thead>
-                {groups.map((g) => (
-                  <tbody key={g.id} data-testid={`deals-group-${g.id}`}>
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className={`bg-surface-2 px-3 py-1.5 text-xs font-semibold ${GROUP_LABEL_CLASS[g.id]}`}
-                      >
-                        {DEAL_OPEN_GROUP_LABELS[g.id]}
-                        <span className="ml-1 font-normal text-muted">
-                          {g.rows.length}
-                        </span>
-                      </td>
-                    </tr>
-                    <AnimatePresence initial={false}>
-                    {g.rows.map((lead) => (
-                      <DealRow
-                        key={lead.id}
-                        lead={lead}
-                        lastTouch={
-                          lastTouchByLead[lead.id] ?? { note: null, actorEmail: null }
-                        }
-                        ownerEmail={
-                          lead.owner_id ? ownerEmailById[lead.owner_id] ?? null : null
-                        }
-                        members={members}
-                        preview={preview.active}
-                        overdue={g.id === "overdue"}
-                        onOpen={() => open(lead.id)}
-                        onSave={(action, payload) => save(lead, action, payload)}
-                      />
-                    ))}
-                    </AnimatePresence>
-                  </tbody>
-                ))}
+                {tabId === "open"
+                  ? groups.map((g) => (
+                      <tbody key={g.id} data-testid={`deals-group-${g.id}`}>
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className={`bg-surface-2 px-3 py-1.5 text-xs font-semibold ${GROUP_LABEL_CLASS[g.id]}`}
+                          >
+                            {DEAL_OPEN_GROUP_LABELS[g.id]}
+                            <span className="ml-1 font-normal text-muted">
+                              {g.rows.length}
+                            </span>
+                          </td>
+                        </tr>
+                        <AnimatePresence initial={false}>
+                        {g.rows.map((lead) => (
+                          <DealRow
+                            key={lead.id}
+                            lead={lead}
+                            lastTouch={
+                              lastTouchByLead[lead.id] ?? { note: null, actorEmail: null }
+                            }
+                            ownerEmail={
+                              lead.owner_id ? ownerEmailById[lead.owner_id] ?? null : null
+                            }
+                            members={members}
+                            preview={preview.active}
+                            overdue={g.id === "overdue"}
+                            onOpen={() => open(lead.id)}
+                            onSave={(action, payload) => save(lead, action, payload)}
+                          />
+                        ))}
+                        </AnimatePresence>
+                      </tbody>
+                    ))
+                  : (
+                      <tbody data-testid="deals-group-dead_no_outcome">
+                        <AnimatePresence initial={false}>
+                        {localRows.map((lead) => (
+                          <DealRow
+                            key={lead.id}
+                            lead={lead}
+                            lastTouch={
+                              lastTouchByLead[lead.id] ?? { note: null, actorEmail: null }
+                            }
+                            ownerEmail={
+                              lead.owner_id ? ownerEmailById[lead.owner_id] ?? null : null
+                            }
+                            members={members}
+                            preview={preview.active}
+                            overdue={false}
+                            onOpen={() => open(lead.id)}
+                            onSave={(action, payload) => save(lead, action, payload)}
+                          />
+                        ))}
+                        </AnimatePresence>
+                      </tbody>
+                    )}
               </table>
             )}
           </ScrollableDataTable>

@@ -47,4 +47,4 @@ Verified locally with Inspector 2.20.0: `tools/list` returns **30 tools**. Scree
 - There is no bulk write. Every write tool takes one `lead_id`.
 - Activity rows from Claude show a **via Claude** badge on the lead/deal timeline.
 
-`get_call_transcript` is not implemented. There is no Fathom API key in this app; use Claude’s Fathom connector if you need the transcript, then pass the share URL to `attach_call_recording` / `post_call_update`.
+`get_call_transcript` is not implemented. There is no Fathom API key in this app; use Claude’s Fathom connector if you need the transcript, then pass the URL to `attach_call_recording` / `post_call_update`. Public `/share/` links and team `/calls/` links (Fathom login required) are both accepted. Transcript RPC still only understands share links.

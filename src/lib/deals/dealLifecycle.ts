@@ -83,6 +83,9 @@ export type DealPayload = {
 
 export type DealPlan = LifecyclePlan;
 
+export const LOST_REASON_REQUIRED_DETAIL =
+  "A lost reason is required: price, timing, not_a_fit, ghosted, chose_someone_else, other.";
+
 export const DEAL_ERRORS = {
   notADeal: "This lead has not shown up, so it is not a deal.",
   notOpen: "This deal is already closed.",
@@ -106,6 +109,17 @@ const UUID_RE =
 
 export function isDealStage(value: string | null | undefined): value is DealStage {
   return value != null && (DEAL_STAGES as readonly string[]).includes(value);
+}
+
+/** Accept stored values plus aliases (proposal_sent → contract_shared, showed_up → null). */
+export function parseDealStageInput(
+  raw: string | null | undefined
+): DealStage | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "showed_up") return null;
+  if (raw === "proposal_sent") return "contract_shared";
+  if (isDealStage(raw)) return raw;
+  return undefined;
 }
 
 export function isLostReason(value: string | null | undefined): value is LostReason {

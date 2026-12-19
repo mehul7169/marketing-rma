@@ -76,4 +76,42 @@ describe("assembleHomeDashboard", () => {
     const booked = dash.kpis.find((k) => k.key === "calls_booked");
     expect(booked?.sub).toMatch(/3 cancelled/);
   });
+
+  it("uses showed ÷ (showed + no-show) for the Showups subtitle", () => {
+    const scheduled = "2026-11-10T06:00:00.000Z";
+    const dash = assembleHomeDashboard({
+      leads: [
+        makeLead({
+          id: "s",
+          call_booked_at: scheduled,
+          call_scheduled_for: scheduled,
+          call_showed: true,
+          call_showed_at: scheduled
+        }),
+        makeLead({
+          id: "n",
+          call_booked_at: scheduled,
+          call_scheduled_for: scheduled,
+          call_showed: false
+        }),
+        makeLead({
+          id: "extra",
+          call_booked_at: scheduled,
+          call_showed: true,
+          call_showed_at: scheduled
+        })
+      ],
+      range: "30d",
+      traffic: "all",
+      todayISO: "2026-11-23",
+      monthStart: "2026-11-01",
+      monthEnd: "2026-11-30",
+      monthlyTarget: null,
+      setters: [],
+      closerLabels: new Map(),
+      ads: null
+    });
+    const showups = dash.kpis.find((k) => k.key === "showups");
+    expect(showups?.sub).toBe("50% show rate");
+  });
 });

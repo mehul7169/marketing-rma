@@ -5,7 +5,7 @@ export const INSIGHTS_TOOLTIPS = {
   qualified:
     "Of leads contacted in this date range (first_contacted_at in range), what share the setter marked Qualified (qualified_at in range). Includes leads who later died. Calculation: Qualified ÷ Contacted.",
   showUp:
-    "Of calls booked in this date range (call_booked_at in range), what share showed up (call_showed_at in range). Includes leads who later died. Calculation: Showups ÷ Calls Booked.",
+    "Of calls scheduled in this date range (call_scheduled_for in range), what share showed vs were marked no-show. Unmarked past calls are excluded from the rate and listed separately. Calculation: Showed ÷ (Showed + No-show).",
   closure:
     "Of qualified showups in this date range, what share closed a deal (closed_at in range). Post-call; unchanged until the after-sales tab. Calculation: Deals Closed ÷ Qualified Showups.",
   creativeSpend:

@@ -36,6 +36,8 @@ function inCreatedRange(lead: LeadRow, fromISO: string, toISO: string): boolean 
 /**
  * Form fills / booked / showed are lifecycleDefinitions KPIs bucketed by their
  * own milestone date. Deals stay cohort-based (created in range, post-call).
+ * Named "show rate" (showed ÷ showed+no-show on call_scheduled_for) lives in
+ * showRateForScheduledCalls — Meta Ads columns stay these KPI counts.
  */
 function outcomesFromLead(lead: LeadRow, fromISO: string, toISO: string): MetaFunnelOutcomes {
   const cohort = inCreatedRange(lead, fromISO, toISO);

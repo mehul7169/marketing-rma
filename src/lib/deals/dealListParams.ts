@@ -17,6 +17,7 @@ export const DEAL_TABS = [
   { id: "open", label: "Open" },
   { id: "won", label: "Won" },
   { id: "lost", label: "Lost" },
+  { id: "dead_no_outcome", label: "Dead, no outcome" },
   { id: "all", label: "All" }
 ] as const;
 export type DealTabId = (typeof DEAL_TABS)[number]["id"];
@@ -30,7 +31,9 @@ export type DealMetricId = (typeof DEAL_METRICS)[number];
 export const DEAL_DATE_RANGE_DAYS = 60;
 
 export function parseDealTab(raw?: string | null): DealTabId {
-  if (raw === "won" || raw === "lost" || raw === "all") return raw;
+  if (raw === "won" || raw === "lost" || raw === "all" || raw === "dead_no_outcome") {
+    return raw;
+  }
   return "open";
 }
 
@@ -38,7 +41,7 @@ export function parseDealSort(raw: string | null | undefined, tab: DealTabId): D
   if (raw === "showed_newest" || raw === "closed_newest" || raw === "closed_oldest" || raw === "value") {
     return raw;
   }
-  return tab === "open" ? "due" : "closed_newest";
+  return tab === "open" || tab === "dead_no_outcome" ? "due" : "closed_newest";
 }
 
 export function parseDealMetric(raw?: string | null): DealMetricId | null {
@@ -81,8 +84,9 @@ export function dealHref(opts: DealHrefOpts): string {
   if (opts.stage) params.set("stage", opts.stage);
   if (opts.search?.trim()) params.set("search", opts.search.trim());
   const sort = parseDealSort(opts.sort ?? null, tab);
-  if (tab === "open" && sort !== "due") params.set("sort", sort);
-  if (tab !== "open" && sort !== "closed_newest") params.set("sort", sort);
+  const openLike = tab === "open" || tab === "dead_no_outcome";
+  if (openLike && sort !== "due") params.set("sort", sort);
+  if (!openLike && sort !== "closed_newest") params.set("sort", sort);
   if (opts.metric) params.set("metric", opts.metric);
   if (opts.from) params.set("from", opts.from);
   if (opts.to) params.set("to", opts.to);
@@ -158,9 +162,14 @@ export function listFiltersForDeals(opts: {
     dealStages: view.stages.length ? view.stages : undefined,
     ownerId: ownerResolved || undefined
   };
+  const openLike = view.tabId === "open" || view.tabId === "dead_no_outcome";
   if (view.tabId === "open") {
     filters.dealStatus = "open";
+    filters.dead = "hide";
     filters.dealMetric = view.metric ?? undefined;
+  } else if (view.tabId === "dead_no_outcome") {
+    filters.dealStatus = "open";
+    filters.dead = "only";
   } else if (view.tabId === "won") {
     filters.dealStatus = "won";
     filters.dateField = "closed_at";
@@ -171,7 +180,7 @@ export function listFiltersForDeals(opts: {
     filters.dateField = "call_showed_at";
   }
 
-  if (view.tabId === "open") {
+  if (openLike) {
     if (view.fromISO && view.toISO) {
       filters.dateField = "call_showed_at";
       filters.fromISO = view.fromISO;
@@ -185,7 +194,7 @@ export function listFiltersForDeals(opts: {
     filters.toISO = today;
   }
 
-  if (view.tabId !== "open") {
+  if (!openLike) {
     if (view.sort === "closed_oldest") filters.sort = "closed_oldest";
     else if (view.sort === "value") filters.sort = "value";
     else filters.sort = "closed";
@@ -207,7 +216,9 @@ export const DEAL_SORT_LABELS: Record<DealSort, string> = {
 };
 
 export function dealSortsForTab(tab: DealTabId): DealSort[] {
-  return tab === "open" ? ["due", "showed_newest"] : ["closed_newest", "closed_oldest", "value"];
+  return tab === "open" || tab === "dead_no_outcome"
+    ? ["due", "showed_newest"]
+    : ["closed_newest", "closed_oldest", "value"];
 }
 
 export function overdueDealsFilters(orgId: string): LeadListFilters {
@@ -215,6 +226,7 @@ export function overdueDealsFilters(orgId: string): LeadListFilters {
     orgId,
     showedOnly: true,
     dealStatus: "open",
+    dead: "hide",
     dealMetric: "overdue"
   };
 }

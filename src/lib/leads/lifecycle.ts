@@ -8,13 +8,16 @@ import {
   isWorkQueueQualifyAndBook,
   latestCancelEntry
 } from "@/lib/leads/cancelBooking";
+import type { ActivitySource } from "@/lib/leads/activitySource";
 import type {
   BookingHistoryEntry,
+  BookingHistorySource,
   CancelBookingReason,
   DeadReasonCode,
   LeadRow
 } from "@/lib/leads/types";
 import { isCancelBookingReason } from "@/lib/leads/types";
+import { formatIST, IST_DATETIME_FORMAT } from "@/lib/timezone";
 
 /**
  * Pure planner for every lifecycle action: validation, the lead patch, and the
@@ -103,10 +106,37 @@ export const LIFECYCLE_ERRORS = {
   undoExpired: "Undo window has closed. Book the call again."
 } as const;
 
+/** Block mark_showed / mark_no_show when the call is more than this far in the future. */
+export const FUTURE_SHOW_GRACE_MS = 6 * 60 * 60 * 1000;
+
+export function futureCallTooSoonError(scheduledFor: string): string {
+  return `This call is scheduled for ${formatIST(scheduledFor, IST_DATETIME_FORMAT)} IST — reschedule it first if it happened earlier.`;
+}
+
 /** dead_reason values (codes and legacy text) that mean "disqualified by setter". */
 const NOT_QUALIFIED_REASONS = new Set(["not_qualified", "reached lead, confirmed not qualified"]);
 
-type Ctx = { actor: LifecycleActor; now: string; source: LifecycleSource };
+type Ctx = {
+  actor: LifecycleActor;
+  now: string;
+  source: LifecycleSource;
+  activitySource: ActivitySource;
+};
+
+function historySource(ctx: Ctx): BookingHistorySource {
+  if (ctx.source === "cal_com") return "cal_com";
+  return ctx.activitySource;
+}
+
+function rejectIfCallTooFarAhead(scheduledFor: string | null, now: string): string | null {
+  if (!scheduledFor) return null;
+  const when = Date.parse(scheduledFor);
+  if (Number.isNaN(when)) return null;
+  if (when - Date.parse(now) > FUTURE_SHOW_GRACE_MS) {
+    return futureCallTooSoonError(scheduledFor);
+  }
+  return null;
+}
 
 class Draft {
   patch: Partial<LeadRow> = {};
@@ -132,7 +162,7 @@ function historyEntry(d: Draft, scheduledFor: string, ctx: Ctx): BookingHistoryE
       changed_at: ctx.now,
       previous_scheduled_for: d.lead.call_scheduled_for,
       new_scheduled_for: scheduledFor,
-      source: ctx.source === "cal_com" ? "cal_com" : "manual",
+      source: historySource(ctx),
       changed_by: ctx.actor.email ?? ctx.source
     }
   ];
@@ -149,7 +179,7 @@ function cancelHistoryEntry(
       changed_at: ctx.now,
       previous_scheduled_for: d.lead.call_scheduled_for,
       new_scheduled_for: null,
-      source: d.lead.booking_source ?? (ctx.source === "cal_com" ? "cal_com" : "manual"),
+      source: historySource(ctx),
       changed_by: ctx.actor.email ?? ctx.source,
       cancelled_at: ctx.now,
       reason,
@@ -319,6 +349,8 @@ const undoCancelBooking: Step = (d, p, ctx) => {
 
 const markShowed: Step = (d, p, ctx) => {
   if (!d.lead.call_booked_at) return LIFECYCLE_ERRORS.showedNeedsBooking;
+  const tooSoon = rejectIfCallTooFarAhead(d.lead.call_scheduled_for, ctx.now);
+  if (tooSoon) return tooSoon;
   const patch: Partial<LeadRow> = {
     call_showed: true,
     call_showed_at: d.lead.call_showed_at ?? ctx.now,
@@ -341,6 +373,8 @@ const markShowed: Step = (d, p, ctx) => {
 
 const markNoShow: Step = (d, p, ctx) => {
   if (!d.lead.call_booked_at) return LIFECYCLE_ERRORS.notBooked;
+  const tooSoon = rejectIfCallTooFarAhead(d.lead.call_scheduled_for, ctx.now);
+  if (tooSoon) return tooSoon;
   d.set({
     call_showed: false,
     call_showed_at: null,
@@ -484,11 +518,16 @@ export function planLifecycle(
   action: LifecycleAction,
   payload: LifecyclePayload,
   actor: LifecycleActor,
-  opts: { now?: string; source?: LifecycleSource } = {}
+  opts: { now?: string; source?: LifecycleSource; activitySource?: ActivitySource } = {}
 ): LifecyclePlan {
   const step = STEPS[action];
   if (!step) return { ok: false, error: `Unknown action: ${action}` };
-  const ctx: Ctx = { actor, now: opts.now ?? new Date().toISOString(), source: opts.source ?? "manual" };
+  const ctx: Ctx = {
+    actor,
+    now: opts.now ?? new Date().toISOString(),
+    source: opts.source ?? "manual",
+    activitySource: opts.activitySource ?? "ui"
+  };
   const draft = new Draft(lead);
   const error = step(draft, payload, ctx);
   if (error) return { ok: false, error };

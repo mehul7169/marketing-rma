@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { makeLead } from "@/test/fixtures";
+import type { ActivitySource } from "@/lib/leads/activitySource";
 import {
+  futureCallTooSoonError,
   LIFECYCLE_ERRORS,
   planLifecycle,
   type LifecycleAction,
@@ -13,11 +15,23 @@ const actor = { userId: "u1", email: "setter@x.com" };
 const contacted = { first_contacted_at: "2026-10-20T10:00:00.000Z" };
 const booked = { ...contacted, call_booked_at: "2026-10-21T10:00:00.000Z", call_scheduled_for: "2026-10-25T10:00:00.000Z" };
 
-function plan(lead: Partial<LeadRow>, action: LifecycleAction, payload: LifecyclePayload = {}, source?: "manual" | "cal_com" | "quickform") {
-  return planLifecycle(makeLead(lead), action, payload, actor, { now: NOW, source });
+function plan(
+  lead: Partial<LeadRow>,
+  action: LifecycleAction,
+  payload: LifecyclePayload = {},
+  source?: "manual" | "cal_com" | "quickform",
+  activitySource?: ActivitySource
+) {
+  return planLifecycle(makeLead(lead), action, payload, actor, { now: NOW, source, activitySource });
 }
-function ok(lead: Partial<LeadRow>, action: LifecycleAction, payload: LifecyclePayload = {}, source?: "manual" | "cal_com" | "quickform") {
-  const p = plan(lead, action, payload, source);
+function ok(
+  lead: Partial<LeadRow>,
+  action: LifecycleAction,
+  payload: LifecyclePayload = {},
+  source?: "manual" | "cal_com" | "quickform",
+  activitySource?: ActivitySource
+) {
+  const p = plan(lead, action, payload, source, activitySource);
   if (!p.ok) throw new Error(`expected ok, got: ${p.error}`);
   return p;
 }
@@ -125,8 +139,16 @@ describe("booking", () => {
   it("manual book_call appends booking_history and refuses an already-booked lead", () => {
     const p = ok(contacted, "book_call", when);
     expect(p.patch.booking_history).toHaveLength(1);
+    expect(p.patch.booking_history?.[0].source).toBe("ui");
     expect(p.patch.booking_source).toBe("manual");
     expect(plan(booked, "book_call", when)).toEqual({ ok: false, error: LIFECYCLE_ERRORS.alreadyBooked });
+  });
+
+  it("booking_history source follows the write path (mcp / ui)", () => {
+    const mcp = ok(contacted, "book_call", when, undefined, "mcp");
+    expect(mcp.patch.booking_history?.[0].source).toBe("mcp");
+    const resched = ok(booked, "reschedule_call", when, undefined, "mcp");
+    expect(resched.patch.booking_history?.at(-1)?.source).toBe("mcp");
   });
 
   it("reschedule_call keeps call_booked_at, appends history, clears show fields", () => {
@@ -264,6 +286,22 @@ describe("booking", () => {
 describe("show outcome", () => {
   it("mark_showed is hard-blocked without a booking", () => {
     expect(plan(contacted, "mark_showed")).toEqual({ ok: false, error: LIFECYCLE_ERRORS.showedNeedsBooking });
+  });
+
+  it("blocks mark_showed and mark_no_show when the call is more than 6 hours ahead", () => {
+    const future = "2026-10-27T17:00:01.000Z";
+    expect(plan({ ...booked, call_scheduled_for: future }, "mark_showed")).toEqual({
+      ok: false,
+      error: futureCallTooSoonError(future)
+    });
+    expect(plan({ ...booked, call_scheduled_for: future }, "mark_no_show")).toEqual({
+      ok: false,
+      error: futureCallTooSoonError(future)
+    });
+    const withinGrace = "2026-10-27T16:00:00.000Z";
+    expect(ok({ ...booked, call_scheduled_for: withinGrace }, "mark_showed").patch.call_showed).toBe(
+      true
+    );
   });
 
   it("mark_showed sets call_showed_at once", () => {

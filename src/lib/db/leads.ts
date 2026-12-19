@@ -11,8 +11,10 @@ import {
 } from "@/lib/leads/customFieldKeysCache";
 import { KPI_DEFINITIONS } from "@/lib/leads/lifecycleDefinitions";
 import type { ActivitySource } from "@/lib/leads/activitySource";
+import { isActivitySource } from "@/lib/leads/activitySource";
 import type {
   BookingHistoryEntry,
+  BookingHistorySource,
   BookingSource,
   LeadListFilters,
   LeadRow
@@ -36,7 +38,7 @@ function parseBookingHistory(raw: unknown): BookingHistoryEntry[] {
     const newScheduled =
       typeof e.new_scheduled_for === "string" ? e.new_scheduled_for : null;
     if (!cancelledAt && newScheduled == null) continue;
-    const source: BookingSource = e.source === "cal_com" ? "cal_com" : "manual";
+    const source: BookingHistorySource = parseHistorySource(e.source);
     const entry: BookingHistoryEntry = {
       changed_at: typeof e.changed_at === "string" ? e.changed_at : cancelledAt ?? "",
       previous_scheduled_for:
@@ -55,6 +57,12 @@ function parseBookingHistory(raw: unknown): BookingHistoryEntry[] {
     out.push(entry);
   }
   return out;
+}
+
+function parseHistorySource(raw: unknown): BookingHistorySource {
+  if (raw === "cal_com" || raw === "manual") return raw;
+  if (typeof raw === "string" && isActivitySource(raw)) return raw;
+  return "manual";
 }
 
 function parseBookingSource(raw: unknown): BookingSource | null {

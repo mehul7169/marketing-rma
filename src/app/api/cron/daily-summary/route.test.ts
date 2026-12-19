@@ -17,6 +17,7 @@ vi.mock("@/lib/reports/gatherDailySummary", () => ({
     leadsReceived: 4,
     callsBooked: 1,
     showups: 0,
+    showRate: { showed: 0, noShow: 0, unmarkedPast: 0, marked: 0, rate: null },
     metaLastRun: null,
     orgId
   })

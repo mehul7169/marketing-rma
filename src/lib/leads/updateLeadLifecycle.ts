@@ -56,7 +56,10 @@ export async function applyLeadLifecycle(
   actor: LifecycleActor,
   opts: { source?: LifecycleSource; activitySource?: ActivitySource } = {}
 ): Promise<LifecycleResult> {
-  const plan = planLifecycle(lead, action, payload, actor, { source: opts.source });
+  const plan = planLifecycle(lead, action, payload, actor, {
+    source: opts.source,
+    activitySource: opts.activitySource ?? "ui"
+  });
   if (!plan.ok) return plan;
   const updated = await commitLeadChange(
     lead,

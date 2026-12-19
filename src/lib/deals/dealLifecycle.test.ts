@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEAL_ERRORS,
   formatDealStatusLine,
+  isLostReason,
+  LOST_REASON_REQUIRED_DETAIL,
+  parseDealStageInput,
   planDeal,
   type DealAction,
   type DealPayload
@@ -215,6 +218,25 @@ describe("formatDealStatusLine", () => {
     ).toBe("Deal: Lost · Price");
     expect(formatDealStatusLine(makeLead(showed))).toBe(
       "Deal: Open · Showed up · Needs next step"
+    );
+  });
+});
+
+describe("deal stage aliases", () => {
+  it("accepts proposal_sent as contract_shared and showed_up as null", () => {
+    expect(parseDealStageInput("proposal_sent")).toBe("contract_shared");
+    expect(parseDealStageInput("contract_shared")).toBe("contract_shared");
+    expect(parseDealStageInput("showed_up")).toBeNull();
+    expect(parseDealStageInput("bogus")).toBeUndefined();
+  });
+});
+
+describe("lost reason message", () => {
+  it("keeps the listed-reasons copy for a missing MCP reason", () => {
+    expect(isLostReason(undefined)).toBe(false);
+    expect(isLostReason("price")).toBe(true);
+    expect(LOST_REASON_REQUIRED_DETAIL).toBe(
+      "A lost reason is required: price, timing, not_a_fit, ghosted, chose_someone_else, other."
     );
   });
 });

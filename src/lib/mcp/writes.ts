@@ -11,7 +11,7 @@ import {
   type LifecycleResult
 } from "@/lib/leads/updateLeadLifecycle";
 import { mcpHasWriteScope, requireMcpAuth, type McpAuthContext } from "@/lib/mcp/context";
-import { duplicateKey, getDuplicate, rememberDuplicate } from "@/lib/mcp/duplicate";
+import { duplicateKey, getDuplicateHit, rememberDuplicate } from "@/lib/mcp/duplicate";
 import {
   MCP_READ_ONLY_MESSAGE,
   resolveMcpOrg,
@@ -62,6 +62,23 @@ function asWriteResult(res: LifecycleResult | DealResult, previous: LeadRow | nu
   };
 }
 
+type WriteOk = ReturnType<typeof asWriteResult>;
+
+function cachedOrFresh(key: string, compute: () => Promise<WriteOk>) {
+  const cached = getDuplicateHit<WriteOk>(key);
+  if (cached) {
+    return Promise.resolve({
+      ...cached.result,
+      duplicate: true as const,
+      originalAt: cached.originalAt
+    });
+  }
+  return compute().then((out) => {
+    rememberDuplicate(key, out);
+    return { ...out, duplicate: false as const, originalAt: undefined as number | undefined };
+  });
+}
+
 export async function mcpLifecycleWrite(
   tool: string,
   leadId: string,
@@ -73,15 +90,13 @@ export async function mcpLifecycleWrite(
   const org = await resolveWritableOrg(ctx, orgSlug);
   requireWrite(ctx, org);
   const key = duplicateKey({ userId: ctx.userId, tool, leadId, payload: { action, payload } });
-  const cached = getDuplicate<ReturnType<typeof asWriteResult>>(key);
-  if (cached) return { ...cached, duplicate: true };
-  const lead = await loadLeadInOrg(leadId, org.orgId);
-  const res = await applyLeadLifecycle(lead, action, payload, actorOf(ctx), {
-    activitySource: "mcp"
+  return cachedOrFresh(key, async () => {
+    const lead = await loadLeadInOrg(leadId, org.orgId);
+    const res = await applyLeadLifecycle(lead, action, payload, actorOf(ctx), {
+      activitySource: "mcp"
+    });
+    return asWriteResult(res, lead);
   });
-  const out = asWriteResult(res, lead);
-  rememberDuplicate(key, out);
-  return { ...out, duplicate: false };
 }
 
 export async function mcpDealWrite(
@@ -95,13 +110,11 @@ export async function mcpDealWrite(
   const org = await resolveWritableOrg(ctx, orgSlug);
   requireWrite(ctx, org);
   const key = duplicateKey({ userId: ctx.userId, tool, leadId, payload: { action, payload } });
-  const cached = getDuplicate<ReturnType<typeof asWriteResult>>(key);
-  if (cached) return { ...cached, duplicate: true };
-  const lead = await loadLeadInOrg(leadId, org.orgId);
-  const res = await applyDeal(lead, action, payload, actorOf(ctx), { activitySource: "mcp" });
-  const out = asWriteResult(res, lead);
-  rememberDuplicate(key, out);
-  return { ...out, duplicate: false };
+  return cachedOrFresh(key, async () => {
+    const lead = await loadLeadInOrg(leadId, org.orgId);
+    const res = await applyDeal(lead, action, payload, actorOf(ctx), { activitySource: "mcp" });
+    return asWriteResult(res, lead);
+  });
 }
 
 export async function mcpNoteWrite(
@@ -114,13 +127,11 @@ export async function mcpNoteWrite(
   const org = await resolveWritableOrg(ctx, orgSlug);
   requireWrite(ctx, org);
   const key = duplicateKey({ userId: ctx.userId, tool, leadId, payload: { note } });
-  const cached = getDuplicate<ReturnType<typeof asWriteResult>>(key);
-  if (cached) return { ...cached, duplicate: true };
-  const lead = await loadLeadInOrg(leadId, org.orgId);
-  const res = await applyLeadNote(lead, note, actorOf(ctx), { activitySource: "mcp" });
-  const out = asWriteResult(res, lead);
-  rememberDuplicate(key, out);
-  return { ...out, duplicate: false };
+  return cachedOrFresh(key, async () => {
+    const lead = await loadLeadInOrg(leadId, org.orgId);
+    const res = await applyLeadNote(lead, note, actorOf(ctx), { activitySource: "mcp" });
+    return asWriteResult(res, lead);
+  });
 }
 
 export async function mcpRecordingWrite(
@@ -133,13 +144,11 @@ export async function mcpRecordingWrite(
   const org = await resolveWritableOrg(ctx, orgSlug);
   requireWrite(ctx, org);
   const key = duplicateKey({ userId: ctx.userId, tool, leadId, payload: input });
-  const cached = getDuplicate<ReturnType<typeof asWriteResult>>(key);
-  if (cached) return { ...cached, duplicate: true };
-  const lead = await loadLeadInOrg(leadId, org.orgId);
-  const res = await applyCallRecording(lead, input, actorOf(ctx), { activitySource: "mcp" });
-  const out = asWriteResult(res, lead);
-  rememberDuplicate(key, out);
-  return { ...out, duplicate: false };
+  return cachedOrFresh(key, async () => {
+    const lead = await loadLeadInOrg(leadId, org.orgId);
+    const res = await applyCallRecording(lead, input, actorOf(ctx), { activitySource: "mcp" });
+    return asWriteResult(res, lead);
+  });
 }
 
 export async function mcpReadLead(leadId: string, orgSlug?: string | null): Promise<LeadRow> {

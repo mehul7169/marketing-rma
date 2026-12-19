@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeLead } from "@/test/fixtures";
-import { FATHOM_URL_ERROR } from "@/lib/leads/attachCallRecording";
+import { FATHOM_URL_ERROR, fathomLinkType } from "@/lib/leads/attachCallRecording";
 
 const commitLeadChange = vi.fn();
 vi.mock("@/lib/db/leads", () => ({
@@ -47,7 +47,25 @@ describe("applyCallRecording", () => {
       source: "mcp"
     });
     expect(activities[0].note).toContain(url);
-    expect(activities[0].note).toContain("[via Claude]");
+    expect(activities[0].note).not.toContain("[via Claude]");
+  });
+
+  it("accepts a Fathom /calls/ team link", async () => {
+    const lead = makeLead({ recording_url: null });
+    const url = "https://www.fathom.video/calls/123456789";
+    const res = await applyCallRecording(
+      lead,
+      { fathomUrl: url, callType: "follow_up" },
+      actor,
+      { activitySource: "mcp" }
+    );
+    expect(res.ok).toBe(true);
+    const [, patch, activities] = commitLeadChange.mock.calls[0];
+    expect(patch.recording_url).toBe(url);
+    expect(activities[0].source).toBe("mcp");
+    expect(activities[0].note).toContain(url);
+    expect(fathomLinkType(url)).toBe("team");
+    expect(fathomLinkType("https://fathom.video/share/abcdefghij")).toBe("share");
   });
 
   it("the second recording overwrites recording_url and keeps history in a new activity", async () => {

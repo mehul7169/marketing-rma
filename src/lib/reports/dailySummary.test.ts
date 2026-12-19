@@ -29,6 +29,7 @@ function data(overrides: Partial<DailySummaryData> = {}): DailySummaryData {
     leadsReceived: 23,
     callsBooked: 3,
     showups: 2,
+    showRate: { showed: 2, noShow: 1, unmarkedPast: 0, marked: 3, rate: 2 / 3 },
     metaLastRun: { ranAt: "2026-09-30T14:00:10Z", ok: true },
     ...overrides
   };
@@ -71,6 +72,7 @@ describe("buildDailySummaryMessage", () => {
     expect(same).toContain("Leads received: *23*");
     expect(same).toContain("Calls booked: *3*");
     expect(same).toContain("Showups: *2*");
+    expect(same).toContain("Show rate: *67%* (2 showed · 1 no-show)");
     expect(same).not.toContain("Calls booked differ");
 
     const diff = allText(buildDailySummaryMessage(data({ callsBooked: 5 })).blocks);

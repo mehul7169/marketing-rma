@@ -111,8 +111,8 @@ These routes are excluded from login middleware (same as cron). `/api/mcp` is ex
 ## Claude MCP (`/api/mcp`)
 Remote Streamable HTTP MCP server so Claude can work the sales queue (look up leads, log calls, book, showups, deals). Setup: [docs/mcp.md](docs/mcp.md).
 - URL: `https://tracking.runmoreads.in/api/mcp`. Auth: **Bearer token** created at **Settings → API tokens** (`rma_…`). Shown once. Platform admins can list/revoke every token.
-- Writes use `applyLeadLifecycle` / `applyDeal` / `apply_lead_change` with `source = mcp` and the token’s user as actor. Guardrail copy matches the UI. Read-only tokens cannot write. 60 calls/min/token. Identical writes within 60s are reused.
-- Timeline rows from Claude show a **via Claude** badge. No bulk writes. `get_call_transcript` is not shipped (no Fathom key — use Claude’s Fathom connector).
+- Writes use `applyLeadLifecycle` / `applyDeal` / `apply_lead_change` with `source = mcp` and the token’s user as actor. Guardrail copy matches the UI. Read-only tokens cannot write. 60 calls/min/token. Identical writes within 60s return `duplicate: true` with the previous result.
+- Timestamps in MCP responses are IST with an explicit `+05:30`. The via Claude badge is `source = mcp` (notes are not tagged). `list_deals` / `list_work_queue` / `list_upcoming_calls` are paginated (default 25, max 100). Fathom `/share/` and `/calls/` URLs both attach; `/calls/` needs a Fathom login. `get_call_transcript` is not shipped.
 
 New-lead Slack (`notifySlackNewLead` → `SLACK_WEBHOOK_URL`) fires for RMA website inserts/updates until `slack_form_notified`. The same function and webhook are reused by Quickform ingest (below). Source in the message is a label: `Website` / `Quickform — Instagram` / `Quickform — Facebook`. Campaign/ad (`utm_campaign` / `utm_content`) and up to three qualification answers from the canonical custom_fields keys are included when present.
 

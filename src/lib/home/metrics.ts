@@ -22,7 +22,7 @@ import { toISTDateString } from "@/lib/timezone";
 
 export type HomeLead = KpiLead &
   TrafficLead &
-  Pick<LeadRow, "id" | "owner_id" | "deal_value">;
+  Pick<LeadRow, "id" | "owner_id" | "deal_value" | "call_scheduled_for">;
 
 export type HomeKpiCounts = Record<KpiKey, number>;
 

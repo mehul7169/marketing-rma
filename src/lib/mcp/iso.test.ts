@@ -16,4 +16,10 @@ describe("toIstIso", () => {
   it("renders +05:30", () => {
     expect(toIstIso("2026-12-19T10:30:00.000Z")).toBe("2026-12-19T16:00:00+05:30");
   });
+
+  it("round-trips a 16:00 IST booking through parse + serialize", () => {
+    const utc = parseToolDateTime("2026-12-19T16:00:00");
+    expect(utc).toBe("2026-12-19T10:30:00.000Z");
+    expect(toIstIso(utc)).toBe("2026-12-19T16:00:00+05:30");
+  });
 });

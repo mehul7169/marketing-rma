@@ -2,7 +2,7 @@ import {
   emptyCancelledBookings,
   type CancelledBookingsStat
 } from "@/lib/leads/cancelledBookings";
-import { countKpi } from "@/lib/leads/lifecycleDefinitions";
+import { countKpi, showRateForScheduledCalls } from "@/lib/leads/lifecycleDefinitions";
 import type { LeadRow } from "@/lib/leads/types";
 import { addDaysISO } from "@/lib/utils/date";
 import { toISTDateString } from "@/lib/timezone";
@@ -173,10 +173,8 @@ export function computeInsights(
     countKpi(leads, "qualified", fromISO, toISO),
     countKpi(leads, "contacted", fromISO, toISO)
   );
-  const showUpRate = rate(
-    countKpi(leads, "showups", fromISO, toISO),
-    countKpi(leads, "calls_booked", fromISO, toISO)
-  );
+  const show = showRateForScheduledCalls(leads, fromISO, toISO);
+  const showUpRate = rate(show.showed, show.marked);
   // Post-call; stays deal_closed / qualified showups until the after-sales tab.
   const closureRate = rate(
     countKpi(leads, "deals_closed", fromISO, toISO),

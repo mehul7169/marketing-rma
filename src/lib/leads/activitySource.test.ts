@@ -7,9 +7,8 @@ describe("noteForActivitySource", () => {
     expect(noteForActivitySource("  ", "ui")).toBeNull();
   });
 
-  it("suffixes MCP notes without doubling", () => {
-    expect(noteForActivitySource("hello", "mcp")).toBe("hello [via Claude]");
-    expect(noteForActivitySource("hello [via Claude]", "mcp")).toBe("hello [via Claude]");
+  it("does not suffix MCP notes — the via Claude badge is source=mcp", () => {
+    expect(noteForActivitySource("hello", "mcp")).toBe("hello");
   });
 
   it("does not invent a note when empty", () => {

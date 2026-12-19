@@ -136,6 +136,7 @@ describe("mcpLifecycleWrite", () => {
     );
     expect(applyLeadLifecycle).toHaveBeenCalledTimes(1);
     expect(second.duplicate).toBe(true);
+    expect(second.originalAt).toEqual(expect.any(Number));
     expect(second.state.id).toBe(first.state.id);
   });
 });

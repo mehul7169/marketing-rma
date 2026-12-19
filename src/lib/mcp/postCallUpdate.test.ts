@@ -71,11 +71,29 @@ describe("runPostCallUpdate", () => {
   });
 
   it("won path marks showed then won", async () => {
+    const booked = makeLead({
+      id: "l1",
+      name: "Ada",
+      call_booked_at: "2026-01-01T00:00:00.000Z",
+      call_scheduled_for: "2026-01-01T00:00:00.000Z",
+      call_showed: null
+    });
+    mcpReadLead.mockResolvedValueOnce(booked).mockResolvedValue(showedLead());
     const res = await runWithMcpAuth(auth, () =>
       runPostCallUpdate({ lead_id: "l1", showed: true, outcome: "won", deal_value: 50_000 })
     );
+    expect(res.showed).toBe("marked");
     expect(res.succeeded).toEqual(["mark_showed", "mark_deal_won"]);
     expect(mcpDealWrite.mock.calls[0][2]).toBe("mark_won");
+  });
+
+  it("skips mark_showed when the lead is already showed", async () => {
+    const res = await runWithMcpAuth(auth, () =>
+      runPostCallUpdate({ lead_id: "l1", showed: true, outcome: "won", deal_value: 50_000 })
+    );
+    expect(res.showed).toBe("already_marked");
+    expect(res.succeeded).toEqual(["mark_deal_won"]);
+    expect(mcpLifecycleWrite).not.toHaveBeenCalled();
   });
 
   it("lost without a reason is rejected after show", async () => {
@@ -89,7 +107,7 @@ describe("runPostCallUpdate", () => {
         runPostCallUpdate({ lead_id: "l1", showed: true, outcome: "lost" })
       )
     ).rejects.toThrow(/lost reason/i);
-    expect(mcpLifecycleWrite.mock.calls[0][2]).toBe("mark_showed");
+    expect(mcpLifecycleWrite).not.toHaveBeenCalled();
     expect(mcpDealWrite).not.toHaveBeenCalled();
   });
 
@@ -110,6 +128,6 @@ describe("runPostCallUpdate", () => {
           next_step_at: "2099-01-01T10:00:00+05:30"
         })
       )
-    ).rejects.toThrow(/Succeeded: mark_showed/);
+    ).rejects.toThrow(/Succeeded: none/);
   });
 });

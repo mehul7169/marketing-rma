@@ -1,4 +1,8 @@
-import type { LostReason } from "@/lib/deals/dealLifecycle";
+import {
+  LOST_REASON_REQUIRED_DETAIL,
+  parseDealStageInput,
+  type LostReason
+} from "@/lib/deals/dealLifecycle";
 import { parseToolDateTime } from "@/lib/mcp/iso";
 import { compactLead } from "@/lib/mcp/response";
 import {
@@ -25,17 +29,19 @@ export type PostCallUpdateInput = {
   org_slug?: string;
 };
 
+export type PostCallShowedStatus = "marked" | "already_marked" | "no_show";
+
 function mapStage(
   raw: PostCallUpdateInput["deal_stage"]
 ): DealStage | null | undefined {
   if (raw === undefined) return undefined;
-  if (raw === null || raw === "showed_up") return null;
-  if (raw === "proposal_sent") return "contract_shared";
-  return raw;
+  const parsed = parseDealStageInput(raw);
+  return parsed;
 }
 
 export async function runPostCallUpdate(args: PostCallUpdateInput) {
   const succeeded: string[] = [];
+  let showed: PostCallShowedStatus;
   if (args.showed === false) {
     const res = await mcpLifecycleWrite(
       "post_call_update:mark_no_show",
@@ -47,19 +53,28 @@ export async function runPostCallUpdate(args: PostCallUpdateInput) {
     return {
       state: res.state,
       succeeded: ["mark_no_show"],
+      showed: "no_show" as const,
+      duplicate: res.duplicate,
+      originalAt: res.originalAt,
       summary: `No-show: ${res.state.name || args.lead_id}.`
     };
   }
 
   try {
-    await mcpLifecycleWrite(
-      "post_call_update:mark_showed",
-      args.lead_id,
-      "mark_showed",
-      { note: args.summary },
-      args.org_slug
-    );
-    succeeded.push("mark_showed");
+    const before = await mcpReadLead(args.lead_id, args.org_slug);
+    if (before.call_showed === true) {
+      showed = "already_marked";
+    } else {
+      await mcpLifecycleWrite(
+        "post_call_update:mark_showed",
+        args.lead_id,
+        "mark_showed",
+        { note: args.summary },
+        args.org_slug
+      );
+      succeeded.push("mark_showed");
+      showed = "marked";
+    }
     if (args.fathom_url) {
       await mcpRecordingWrite(
         "post_call_update:attach_call_recording",
@@ -100,7 +115,7 @@ export async function runPostCallUpdate(args: PostCallUpdateInput) {
     } else if (args.outcome === "lost") {
       if (!args.lost_reason) {
         throw new McpToolError(
-          `Pick a lost reason. Succeeded: ${succeeded.join(", ") || "none"}.`
+          `${LOST_REASON_REQUIRED_DETAIL} Succeeded: ${succeeded.join(", ") || "none"}.`
         );
       }
       await mcpDealWrite(
@@ -145,6 +160,11 @@ export async function runPostCallUpdate(args: PostCallUpdateInput) {
   return {
     state,
     succeeded,
-    summary: `Post-call update for ${state.name || args.lead_id}: ${succeeded.join(" → ")}.`
+    showed,
+    duplicate: false,
+    originalAt: undefined as number | undefined,
+    summary: `Post-call update for ${state.name || args.lead_id}: ${
+      showed === "already_marked" ? "already_marked" : succeeded.join(" → ")
+    }.`
   };
 }

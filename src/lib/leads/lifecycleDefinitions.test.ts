@@ -8,6 +8,7 @@ import {
   leadReachedKpi,
   needsQualification,
   pipelineStageOf,
+  showRateForScheduledCalls,
   trafficType
 } from "@/lib/leads/lifecycleDefinitions";
 
@@ -124,5 +125,46 @@ describe("trafficType", () => {
     expect(trafficType(makeLead({ lead_source: "youtube" }))).toBe("organic");
     expect(trafficType(makeLead({ lead_source: "ig" }))).toBe("organic");
     expect(trafficType(makeLead({ lead_source: "referral" }))).toBe("organic");
+  });
+});
+
+describe("showRateForScheduledCalls", () => {
+  const NOW = "2026-09-10T12:00:00.000Z";
+  const scheduledIn = "2026-09-10T06:00:00.000Z"; // IST 11:30 on 10 Sep
+
+  it("uses showed + no-show on call_scheduled_for, not bookings in the window", () => {
+    const showed = makeLead({
+      id: "s",
+      call_booked_at: IN,
+      call_scheduled_for: scheduledIn,
+      call_showed: true
+    });
+    const noShow = makeLead({
+      id: "n",
+      call_booked_at: IN,
+      call_scheduled_for: scheduledIn,
+      call_showed: false
+    });
+    const extraBooked = makeLead({
+      id: "b",
+      call_booked_at: IN,
+      call_scheduled_for: "2026-08-01T06:00:00.000Z",
+      call_showed: true
+    });
+    const unmarkedPast = makeLead({
+      id: "u",
+      call_booked_at: IN,
+      call_scheduled_for: "2026-09-10T06:00:00.000Z",
+      call_showed: null
+    });
+    expect(countKpi([showed, noShow, extraBooked], "calls_booked", FROM, TO)).toBe(3);
+    expect(countKpi([showed, noShow, extraBooked], "showups", FROM, TO)).toBe(0);
+    const stat = showRateForScheduledCalls(
+      [showed, noShow, extraBooked, unmarkedPast],
+      FROM,
+      TO,
+      NOW
+    );
+    expect(stat).toMatchObject({ showed: 1, noShow: 1, unmarkedPast: 1, marked: 2, rate: 0.5 });
   });
 });
