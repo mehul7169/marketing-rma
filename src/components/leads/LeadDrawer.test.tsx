@@ -34,6 +34,7 @@ function payload(id: string, name: string) {
         note: longNote,
         created_at: "2026-10-01T00:00:00.000Z",
         created_by: null,
+        source: "ui",
         actor_email: null
       }
     ],

@@ -6,7 +6,6 @@ import { getActorEmail, getActorUserId } from "@/lib/auth/session";
 import { insertLeadActivity } from "@/lib/db/lead_activities";
 import { insertLeadReminder, resolveLeadReminder } from "@/lib/db/lead_reminders";
 import {
-  commitLeadChange,
   getLeadByEmail,
   getLeadById,
   getLeadByPhone,
@@ -24,6 +23,7 @@ import {
 } from "@/lib/leads/manualLead";
 import type { RequalificationResult } from "@/lib/leads/computeStage";
 import {
+  applyLeadNote,
   updateLeadFields,
   updateLeadLifecycle,
   type LeadFieldsPatch,
@@ -196,17 +196,10 @@ export async function markLeadFollowUpResolved(
 
 export async function addLeadNoteAction(leadId: string, note: string): Promise<LifecycleResult> {
   const result = await asResult(async () => {
-    const trimmed = note.trim();
-    if (!trimmed) return { ok: false, error: "Note is required" };
     const orgId = await requireWritableOrgId();
     const lead = await getLeadById(leadId, orgId);
     if (!lead) return { ok: false, error: "Lead not found" };
-    const updated = await commitLeadChange(
-      lead,
-      { last_action: `Note — ${trimmed.slice(0, 80)}`, last_action_at: new Date().toISOString() },
-      [{ type: "note", note: trimmed, created_by: await actorId() }]
-    );
-    return { ok: true, lead: updated };
+    return applyLeadNote(lead, note, await actor());
   });
   return result;
 }
@@ -282,7 +275,8 @@ export async function createManualLeadAction(
       type: "lead_created",
       outcome: lead_source,
       note: "Lead created manually",
-      created_by
+      created_by,
+      source: "ui"
     });
   } catch (e) {
     // Lead already exists — don't report failure and invite a duplicate retry.

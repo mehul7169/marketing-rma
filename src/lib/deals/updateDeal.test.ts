@@ -67,7 +67,8 @@ describe("updateDeal", () => {
         outcome: "spoke",
         note: null,
         next_action_at: next.next_action_at,
-        created_by: "u1"
+        created_by: "u1",
+        source: "ui"
       }
     ]);
   });

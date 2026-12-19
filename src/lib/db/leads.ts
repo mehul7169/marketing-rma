@@ -10,6 +10,7 @@ import {
   rememberCustomFieldKeys
 } from "@/lib/leads/customFieldKeysCache";
 import { KPI_DEFINITIONS } from "@/lib/leads/lifecycleDefinitions";
+import type { ActivitySource } from "@/lib/leads/activitySource";
 import type {
   BookingHistoryEntry,
   BookingSource,
@@ -632,11 +633,15 @@ export type LeadActivityInput = {
   note?: string | null;
   next_action_at?: string | null;
   created_by?: string | null;
+  source?: ActivitySource;
 };
 
 /**
  * Lead update + activity rows in one transaction (apply_lead_change, migration 009).
  * Either both land or neither does.
+ *
+ * `source` is sent on each activity. If the live RPC still only inserts the
+ * default `ui` column, a follow-up stamp covers non-ui sources.
  */
 export async function commitLeadChange(
   existing: LeadRow,
@@ -645,6 +650,7 @@ export async function commitLeadChange(
 ): Promise<LeadRow> {
   const db = requireDb();
   const changes = changedLeadColumns(existing, buildNextLead(existing, patch));
+  const sinceIso = new Date(Date.now() - 1000).toISOString();
   const { data, error } = await db
     .rpc("apply_lead_change", {
       p_lead_id: existing.id,
@@ -655,12 +661,39 @@ export async function commitLeadChange(
         outcome: a.outcome ?? null,
         note: a.note ?? null,
         next_action_at: a.next_action_at ?? null,
-        created_by: a.created_by ?? null
+        created_by: a.created_by ?? null,
+        source: a.source ?? "ui"
       }))
     })
     .single();
   if (error) throw error;
-  return asLead(data);
+  const updated = asLead(data);
+  await stampActivitySources(existing.org_id, existing.id, activities, sinceIso);
+  return updated;
+}
+
+/** If apply_lead_change ignored `source`, set it on the rows just inserted. */
+async function stampActivitySources(
+  orgId: string,
+  leadId: string,
+  activities: LeadActivityInput[],
+  sinceIso: string
+): Promise<void> {
+  const sources = new Set(activities.map((a) => a.source ?? "ui"));
+  if (sources.size !== 1) return;
+  const source = [...sources][0];
+  if (!source || source === "ui") return;
+  const db = requireDb();
+  const { error } = await db
+    .from("lead_activities")
+    .update({ source })
+    .eq("org_id", orgId)
+    .eq("lead_id", leadId)
+    .eq("source", "ui")
+    .gte("created_at", sinceIso);
+  if (error) {
+    console.error("[commitLeadChange] activity source stamp failed", leadId, error);
+  }
 }
 
 /**

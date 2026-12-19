@@ -1,16 +1,36 @@
 import { requireWritableOrgId } from "@/lib/auth/getCurrentOrgId";
-import { commitLeadChange, getLeadById } from "@/lib/db/leads";
+import { commitLeadChange, getLeadById, type LeadActivityInput } from "@/lib/db/leads";
+import type { ActivitySource } from "@/lib/leads/activitySource";
+import { noteForActivitySource } from "@/lib/leads/activitySource";
 import { rememberCustomFieldKeys } from "@/lib/leads/customFieldKeysCache";
 import {
   planLifecycle,
   type LifecycleAction,
   type LifecycleActor,
   type LifecyclePayload,
-  type LifecycleSource
+  type LifecycleSource,
+  type PlannedActivity
 } from "@/lib/leads/lifecycle";
 import type { LeadRow } from "@/lib/leads/types";
 
 export type LifecycleResult = { ok: true; lead: LeadRow } | { ok: false; error: string };
+
+export type WriteSourceOpts = {
+  activitySource?: ActivitySource;
+};
+
+export function activitiesForCommit(
+  activities: PlannedActivity[],
+  actor: LifecycleActor,
+  activitySource: ActivitySource = "ui"
+): LeadActivityInput[] {
+  return activities.map((a) => ({
+    ...a,
+    created_by: actor.userId,
+    source: activitySource,
+    note: noteForActivitySource(a.note, activitySource)
+  }));
+}
 
 /**
  * The single write path for lead lifecycle changes from the app:
@@ -28,20 +48,20 @@ export async function updateLeadLifecycle(
   return applyLeadLifecycle(lead, action, payload, actor);
 }
 
-/** Same path for callers that already resolved the org and lead (ingestion). */
+/** Same path for callers that already resolved the org and lead (ingestion, MCP). */
 export async function applyLeadLifecycle(
   lead: LeadRow,
   action: LifecycleAction,
   payload: LifecyclePayload,
   actor: LifecycleActor,
-  opts: { source?: LifecycleSource } = {}
+  opts: { source?: LifecycleSource; activitySource?: ActivitySource } = {}
 ): Promise<LifecycleResult> {
   const plan = planLifecycle(lead, action, payload, actor, { source: opts.source });
   if (!plan.ok) return plan;
   const updated = await commitLeadChange(
     lead,
     plan.patch,
-    plan.activities.map((a) => ({ ...a, created_by: actor.userId }))
+    activitiesForCommit(plan.activities, actor, opts.activitySource ?? "ui")
   );
   return { ok: true, lead: updated };
 }
@@ -63,7 +83,16 @@ export async function updateLeadFields(
   const orgId = await requireWritableOrgId();
   const lead = await getLeadById(leadId, orgId);
   if (!lead) return { ok: false, error: "Lead not found" };
+  return applyLeadFields(lead, input, actor);
+}
 
+/** Same path when the caller already resolved org + lead (MCP). */
+export async function applyLeadFields(
+  lead: LeadRow,
+  input: LeadFieldsPatch,
+  actor: LifecycleActor,
+  opts: WriteSourceOpts = {}
+): Promise<LifecycleResult> {
   const patch: Partial<LeadRow> = {};
   if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
   if (input.deal_value !== undefined) patch.deal_value = input.deal_value;
@@ -83,12 +112,45 @@ export async function updateLeadFields(
       ? Object.keys(input.custom_fields ?? {}).map((k) => `custom_fields.${k}`)
       : [];
   const keys = [...changed.filter((k) => k !== "custom_fields"), ...customKeys];
+  const source = opts.activitySource ?? "ui";
 
   const updated = await commitLeadChange(lead, patch, [
-    { type: "field_edited", outcome: null, note: keys.join(", "), created_by: actor.userId }
+    {
+      type: "field_edited",
+      outcome: null,
+      note: noteForActivitySource(keys.join(", "), source),
+      created_by: actor.userId,
+      source
+    }
   ]);
   if (input.custom_fields) {
     rememberCustomFieldKeys(lead.org_id, Object.keys(input.custom_fields));
   }
+  return { ok: true, lead: updated };
+}
+
+/** Timeline note. Same apply_lead_change path as the drawer. */
+export async function applyLeadNote(
+  lead: LeadRow,
+  note: string,
+  actor: LifecycleActor,
+  opts: WriteSourceOpts = {}
+): Promise<LifecycleResult> {
+  const trimmed = note.trim();
+  if (!trimmed) return { ok: false, error: "Note is required" };
+  const source = opts.activitySource ?? "ui";
+  const now = new Date().toISOString();
+  const updated = await commitLeadChange(
+    lead,
+    { last_action: `Note — ${trimmed.slice(0, 80)}`, last_action_at: now },
+    [
+      {
+        type: "note",
+        note: noteForActivitySource(trimmed, source),
+        created_by: actor.userId,
+        source
+      }
+    ]
+  );
   return { ok: true, lead: updated };
 }

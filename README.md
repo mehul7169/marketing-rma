@@ -106,7 +106,13 @@ The marketing site never talks to Supabase. It POSTs to this app with `Authoriza
 - `POST /api/ingest/lead-form` — qualification form submit (optional `qualified: boolean | null`). The website's verdict is stored in `form_qualified` only. `qualified` / `qualified_at` / `qualified_by` are the setter's decision, and ingest never writes them.
 - `POST /api/ingest/booking` — cal.com booking
 
-These routes are excluded from login middleware (same as cron).
+These routes are excluded from login middleware (same as cron). `/api/mcp` is excluded too (Bearer token auth).
+
+## Claude MCP (`/api/mcp`)
+Remote Streamable HTTP MCP server so Claude can work the sales queue (look up leads, log calls, book, showups, deals). Setup: [docs/mcp.md](docs/mcp.md).
+- URL: `https://tracking.runmoreads.in/api/mcp`. Auth: **Bearer token** created at **Settings → API tokens** (`rma_…`). Shown once. Platform admins can list/revoke every token.
+- Writes use `applyLeadLifecycle` / `applyDeal` / `apply_lead_change` with `source = mcp` and the token’s user as actor. Guardrail copy matches the UI. Read-only tokens cannot write. 60 calls/min/token. Identical writes within 60s are reused.
+- Timeline rows from Claude show a **via Claude** badge. No bulk writes. `get_call_transcript` is not shipped (no Fathom key — use Claude’s Fathom connector).
 
 New-lead Slack (`notifySlackNewLead` → `SLACK_WEBHOOK_URL`) fires for RMA website inserts/updates until `slack_form_notified`. The same function and webhook are reused by Quickform ingest (below). Source in the message is a label: `Website` / `Quickform — Instagram` / `Quickform — Facebook`. Campaign/ad (`utm_campaign` / `utm_content`) and up to three qualification answers from the canonical custom_fields keys are included when present.
 

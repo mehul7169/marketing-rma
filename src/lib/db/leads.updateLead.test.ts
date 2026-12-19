@@ -86,7 +86,14 @@ describe("commitLeadChange", () => {
     expect(args.p_patch).toMatchObject({ notes: "x" });
     expect(args.p_patch).not.toHaveProperty("pipeline_stage");
     expect(args.p_activities).toEqual([
-      { type: "field_edited", outcome: null, note: "notes", next_action_at: null, created_by: "u1" }
+      {
+        type: "field_edited",
+        outcome: null,
+        note: "notes",
+        next_action_at: null,
+        created_by: "u1",
+        source: "ui"
+      }
     ]);
   });
 });

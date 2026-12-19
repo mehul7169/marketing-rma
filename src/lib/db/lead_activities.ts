@@ -1,6 +1,10 @@
 import { supabaseAdmin } from "@/lib/db/supabaseAdmin";
+import type { ActivitySource } from "@/lib/leads/activitySource";
+import { isActivitySource } from "@/lib/leads/activitySource";
 import type { LeadActivityType } from "@/lib/leads/actionStatus";
 import { istDayEndUtcIso, istDayStartUtcIso } from "@/lib/timezone";
+
+const ACTIVITY_SELECT = "id,org_id,lead_id,type,outcome,note,created_at,created_by,source";
 
 export type LeadActivityRow = {
   id: string;
@@ -11,6 +15,7 @@ export type LeadActivityRow = {
   note: string | null;
   created_at: string;
   created_by: string | null;
+  source: ActivitySource;
 };
 
 function requireDb() {
@@ -20,6 +25,7 @@ function requireDb() {
 
 function asActivity(row: unknown): LeadActivityRow {
   const r = row as LeadActivityRow;
+  const sourceRaw = typeof r.source === "string" ? r.source : "ui";
   return {
     id: r.id,
     org_id: String(r.org_id ?? ""),
@@ -28,7 +34,8 @@ function asActivity(row: unknown): LeadActivityRow {
     outcome: r.outcome ?? null,
     note: r.note ?? null,
     created_at: r.created_at,
-    created_by: r.created_by ?? null
+    created_by: r.created_by ?? null,
+    source: isActivitySource(sourceRaw) ? sourceRaw : "ui"
   };
 }
 
@@ -39,6 +46,7 @@ export async function insertLeadActivity(input: {
   outcome?: string | null;
   note?: string | null;
   created_by?: string | null;
+  source?: ActivitySource;
 }): Promise<LeadActivityRow> {
   const db = requireDb();
   if (!input.org_id) throw new Error("insertLeadActivity requires org_id");
@@ -50,9 +58,10 @@ export async function insertLeadActivity(input: {
       type: input.type,
       outcome: input.outcome ?? null,
       note: input.note?.trim() ? input.note.trim() : null,
-      created_by: input.created_by ?? null
+      created_by: input.created_by ?? null,
+      source: input.source ?? "ui"
     })
-    .select("id,org_id,lead_id,type,outcome,note,created_at,created_by")
+    .select(ACTIVITY_SELECT)
     .single();
   if (error) throw error;
   return asActivity(data);
@@ -67,7 +76,7 @@ export async function listLeadActivities(
   const db = requireDb();
   let query = db
     .from("lead_activities")
-    .select("id,org_id,lead_id,type,outcome,note,created_at,created_by")
+    .select(ACTIVITY_SELECT)
     .eq("org_id", orgId)
     .eq("lead_id", leadId)
     .order("created_at", { ascending: false });
@@ -89,7 +98,7 @@ export async function listRecentLeadActivitiesForLeads(
   const db = requireDb();
   const { data, error } = await db
     .from("lead_activities")
-    .select("id,org_id,lead_id,type,outcome,note,created_at,created_by")
+    .select(ACTIVITY_SELECT)
     .eq("org_id", orgId)
     .in("lead_id", leadIds)
     .order("created_at", { ascending: false })

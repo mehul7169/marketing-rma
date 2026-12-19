@@ -53,7 +53,7 @@ describe("updateLeadLifecycle", () => {
     expect(sentLead).toBe(lead);
     expect(patch).toMatchObject({ call_showed: false, call_showed_at: null, is_dead: true, dead_reason: "no_show" });
     expect(activities).toEqual([
-      { type: "show_outcome", outcome: "no_show", note: null, created_by: "u1" }
+      { type: "show_outcome", outcome: "no_show", note: null, created_by: "u1", source: "ui" }
     ]);
   });
 });
@@ -65,7 +65,7 @@ describe("updateLeadFields", () => {
     const [, patch, activities] = commitLeadChange.mock.calls[0];
     expect(patch).toMatchObject({ notes: "new", custom_fields: { a: 1, b: "x" } });
     expect(activities).toEqual([
-      { type: "field_edited", outcome: null, note: "notes, custom_fields.b", created_by: "u1" }
+      { type: "field_edited", outcome: null, note: "notes, custom_fields.b", created_by: "u1", source: "ui" }
     ]);
   });
 

@@ -7,7 +7,9 @@ import {
   type DealAction,
   type DealPayload
 } from "@/lib/deals/dealLifecycle";
+import type { ActivitySource } from "@/lib/leads/activitySource";
 import type { LifecycleActor } from "@/lib/leads/lifecycle";
+import { activitiesForCommit } from "@/lib/leads/updateLeadLifecycle";
 import type { LeadRow } from "@/lib/leads/types";
 
 export type DealResult = { ok: true; lead: LeadRow } | { ok: false; error: string };
@@ -34,7 +36,7 @@ export async function applyDeal(
   action: DealAction,
   payload: DealPayload,
   actor: LifecycleActor,
-  opts: { now?: string } = {}
+  opts: { now?: string; activitySource?: ActivitySource } = {}
 ): Promise<DealResult> {
   const plan = planDeal(lead, action, payload, actor, opts);
   if (!plan.ok) return plan;
@@ -46,7 +48,7 @@ export async function applyDeal(
   const updated = await commitLeadChange(
     lead,
     plan.patch,
-    plan.activities.map((a) => ({ ...a, created_by: actor.userId }))
+    activitiesForCommit(plan.activities, actor, opts.activitySource ?? "ui")
   );
   return { ok: true, lead: updated };
 }

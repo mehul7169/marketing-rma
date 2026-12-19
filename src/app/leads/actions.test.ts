@@ -122,7 +122,7 @@ describe("saveLeadPlainFieldsAction", () => {
     getLeadById.mockResolvedValue(makeLead({ notes: null }));
     await saveLeadPlainFieldsAction("lead-1", { notes: "call after 6" });
     expect(commitLeadChange.mock.calls[0][2]).toEqual([
-      { type: "field_edited", outcome: null, note: "notes", created_by: "user-1" }
+      { type: "field_edited", outcome: null, note: "notes", created_by: "user-1", source: "ui" }
     ]);
   });
 });
@@ -157,7 +157,8 @@ describe("createManualLeadAction", () => {
       type: "lead_created",
       outcome: "referral",
       note: "Lead created manually",
-      created_by: "user-1"
+      created_by: "user-1",
+      source: "ui"
     });
   });
 

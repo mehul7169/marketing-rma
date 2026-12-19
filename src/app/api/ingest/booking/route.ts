@@ -74,7 +74,12 @@ export async function POST(req: NextRequest) {
         booking_source: "cal_com"
       });
       try {
-        await insertLeadActivity({ org_id: orgId, lead_id: created.id, type: "schedule" });
+        await insertLeadActivity({
+          org_id: orgId,
+          lead_id: created.id,
+          type: "schedule",
+          source: "webhook"
+        });
       } catch (e) {
         // The booking is saved; a missing timeline row must not fail the webhook.
         console.error("[ingest/booking] schedule activity failed", created.id, e);
@@ -106,7 +111,7 @@ export async function POST(req: NextRequest) {
         "book_call",
         { scheduledFor: callScheduledFor, calComBookingId },
         { userId: null, email: null },
-        { source: "cal_com" }
+        { source: "cal_com", activitySource: "webhook" }
       );
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 422 });
       updated = res.lead;

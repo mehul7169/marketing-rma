@@ -16,7 +16,8 @@ const ACTIVITY_LABELS: Record<string, string> = {
   deal_stage_changed: "Stage",
   deal_owner_changed: "Owner",
   deal_reopened: "Reopened",
-  lead_created: "Created"
+  lead_created: "Created",
+  call_recording: "Recording"
 };
 
 export function activityTypeLabel(type: string): string {

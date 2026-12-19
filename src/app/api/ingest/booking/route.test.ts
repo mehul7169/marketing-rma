@@ -60,7 +60,9 @@ describe("POST /api/ingest/booking", () => {
       booking_source: "cal_com"
     });
     expect(patch.call_booked_at).toBeTruthy();
-    expect(activities).toEqual([{ type: "schedule", outcome: null, note: null, created_by: null }]);
+    expect(activities).toEqual([
+      { type: "schedule", outcome: null, note: null, created_by: null, source: "webhook" }
+    ]);
   });
 
   it("already booked: updates the time without logging a reschedule", async () => {
@@ -80,7 +82,8 @@ describe("POST /api/ingest/booking", () => {
     expect(insertLeadActivity).toHaveBeenCalledWith({
       org_id: "org-rma",
       lead_id: "new-1",
-      type: "schedule"
+      type: "schedule",
+      source: "webhook"
     });
   });
 });

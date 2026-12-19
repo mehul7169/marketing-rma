@@ -28,6 +28,7 @@ import {
   type DealPayload
 } from "@/lib/deals/dealLifecycle";
 import { formatCurrencyNullable } from "@/lib/format";
+import ViaClaudeBadge from "@/components/leads/ViaClaudeBadge";
 import { activityTypeLabel } from "@/lib/leads/activityLabels";
 import { displayLeadEmail } from "@/lib/leads/contactNormalize";
 import { leadErrorToast } from "@/lib/leads/leadErrorToast";
@@ -399,9 +400,10 @@ function DealDrawerBody({
                   }`}
                 >
                   <div className="flex justify-between gap-2 text-xs text-muted">
-                    <span>
+                    <span className="flex flex-wrap items-center gap-1.5">
                       {activityTypeLabel(String(a.type))}
                       {a.outcome ? ` · ${a.outcome}` : ""}
+                      {a.source === "mcp" ? <ViaClaudeBadge /> : null}
                     </span>
                     <span>{formatISTDateTime(a.created_at)}</span>
                   </div>

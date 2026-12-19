@@ -123,6 +123,51 @@ export async function inviteMember(input: {
   };
 }
 
+export type UserMembership = {
+  org_id: string;
+  role: Role;
+  slug: string;
+  name: string;
+};
+
+export async function listMembershipsForUser(
+  userId: string
+): Promise<UserMembership[]> {
+  const db = requireDb();
+  const { data: rows, error } = await db
+    .from("memberships")
+    .select("org_id, role")
+    .eq("user_id", userId);
+  if (error) throw error;
+  const memberships = rows ?? [];
+  if (memberships.length === 0) return [];
+  const orgIds = memberships.map((r) => String((r as { org_id: string }).org_id));
+  const { data: orgs, error: orgError } = await db
+    .from("organizations")
+    .select("id, slug, name")
+    .in("id", orgIds);
+  if (orgError) throw orgError;
+  const byId = new Map(
+    (orgs ?? []).map((o) => {
+      const row = o as { id: string; slug: string; name: string };
+      return [String(row.id), row];
+    })
+  );
+  const out: UserMembership[] = [];
+  for (const raw of memberships) {
+    const r = raw as { org_id: string; role: string };
+    const org = byId.get(String(r.org_id));
+    if (!org) continue;
+    out.push({
+      org_id: String(r.org_id),
+      role: isRole(r.role) ? r.role : "viewer",
+      slug: org.slug,
+      name: org.name
+    });
+  }
+  return out;
+}
+
 export async function getMembershipRole(
   userId: string,
   orgId: string

@@ -44,7 +44,8 @@ const ICONS: Record<string, string> = {
   "Meta Ads": "M3 12.5 6.5 6l2.5 4 1.5-2.5 2.5 5",
   Website: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2.5 8h11M8 2.5c1.8 1.8 1.8 9.2 0 11M8 2.5c-1.8 1.8-1.8 9.2 0 11",
   "Client Ads": "M3 4.5h4v7H3zM9 4.5h4v4H9z",
-  Organizations: "M3 13.5V6l5-3 5 3v7.5M6 13.5v-4h4v4"
+  Organizations: "M3 13.5V6l5-3 5 3v7.5M6 13.5v-4h4v4",
+  Settings: "M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 8h2M11 8h2M8 3v2M8 11v2"
 };
 
 function NavLink({
@@ -256,6 +257,9 @@ export default function AppShellClient({
               </NavLink>
               <NavLink href="/website" collapsed={isCollapsed}>
                 Website
+              </NavLink>
+              <NavLink href="/settings" collapsed={isCollapsed}>
+                Settings
               </NavLink>
             </>
           ) : null}

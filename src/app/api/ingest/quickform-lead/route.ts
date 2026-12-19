@@ -137,7 +137,8 @@ async function logQuickformBooking(
       org_id: lead.org_id,
       lead_id: lead.id,
       type: "schedule",
-      note: "Booked via Quickform"
+      note: "Booked via Quickform",
+      source: "webhook"
     });
   } catch (e) {
     console.error("[quickform-lead] schedule activity failed", lead.id, e);

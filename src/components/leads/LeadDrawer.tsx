@@ -23,6 +23,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { MOTION_OFF, transitionBase } from "@/lib/motion";
 import { formatCurrencyNullable } from "@/lib/format";
 import { leadErrorToast } from "@/lib/leads/leadErrorToast";
+import ViaClaudeBadge from "@/components/leads/ViaClaudeBadge";
 import { activityTypeLabel } from "@/lib/leads/activityLabels";
 import { displayLeadEmail } from "@/lib/leads/contactNormalize";
 import type { BookingHistoryEntry, LeadRow } from "@/lib/leads/types";
@@ -193,13 +194,14 @@ function LeadDrawerBody({
                 key={a.id}
                 className="rounded border border-subtle px-3 py-2 text-sm"
               >
-                <div className="flex flex-wrap gap-x-2 text-xs text-muted">
+                <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                   <span className="font-medium text-fg">
                     {activityTypeLabel(a.type)}
                   </span>
                   {a.outcome ? <span>{a.outcome}</span> : null}
                   <span>{fmtWhen(a.created_at)}</span>
                   {a.actor_email ? <span>by {a.actor_email}</span> : null}
+                  {a.source === "mcp" ? <ViaClaudeBadge /> : null}
                 </div>
                 {a.note ? (
                   <p
